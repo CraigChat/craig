@@ -82,6 +82,14 @@
   let canIgnore = $derived(!button.noIgnore && users.length > 1);
   let ignored = new SvelteSet<number>();
   let canDownload = $derived(ignored.size !== users.length);
+  let canSoundboard = $derived(
+    page.data.flags.includes('SOUNDBOARD_USED') &&
+      !button.ennuizel &&
+      !button.url &&
+      (button.jobType ?? 'recording') === 'recording' &&
+      !format?.includes('sfx')
+  );
+  let includeSoundboard = $state(false);
 
   $effect(() => {
     if (excludeNormalization.size && !normalization) excludeNormalization.clear();
@@ -122,7 +130,8 @@
                 ...(excludeNormalization ? { skipDynaudnorm: [...excludeNormalization] } : {})
               }
             : {}),
-          ...(ignored.size && canIgnore ? { ignoreTracks: [...ignored] } : {})
+          ...(ignored.size && canIgnore ? { ignoreTracks: [...ignored] } : {}),
+          ...(canSoundboard && includeSoundboard ? { soundboard: true } : {})
         }
       });
   }
@@ -203,7 +212,7 @@
         </div>
       {/if}
 
-      {#if button.allowNorm || canIgnore}
+      {#if button.allowNorm || canIgnore || canSoundboard}
         <hr class="border-white/20" />
       {/if}
 
@@ -224,6 +233,18 @@
               />
             </div>
           {/if}
+        </div>
+      {/if}
+
+      {#if canSoundboard}
+        <div class="flex items-center justify-between">
+          <label for="dl-soundboard" class="flex w-full items-center gap-2 font-medium">
+            {$t('download.modal.include_soundboard')}
+            <span class="rounded-full bg-teal-400 px-2 py-0.5 text-xs font-bold uppercase text-black shadow-[0_0_5px] shadow-teal-300/75">
+              {$t('common.new')}
+            </span>
+          </label>
+          <Checkbox id="dl-soundboard" disabled={$jobPosting} bind:checked={includeSoundboard} />
         </div>
       {/if}
 

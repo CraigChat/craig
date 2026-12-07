@@ -17,6 +17,11 @@ import {
 } from './util.js';
 import type { WebUser } from './webapp.js';
 
+export type RecordingEvent =
+  | { type: 'meta'; version: number }
+  | { type: 'soundboard'; time: number; userId: string; username: string | null; soundId: string; volume: number }
+  | { type: 'note'; time: number; note: string };
+
 export type WriteTask =
   | {
       type: 'writeChunk';
@@ -76,6 +81,7 @@ export default class RecordingWriter {
   dataEncoder: OggEncoder;
   usersStream: WriteStream;
   logStream: WriteStream;
+  eventsStream: WriteStream;
   headerEncoder1: OggEncoder;
   headerEncoder2: OggEncoder;
 
@@ -91,6 +97,8 @@ export default class RecordingWriter {
     this.usersStream = createWriteStream(fileBase + '.users');
     this.usersStream.write('"0":{}\n');
     this.logStream = createWriteStream(fileBase + '.log');
+    this.eventsStream = createWriteStream(fileBase + '.events');
+    this.writeEvent({ type: 'meta', version: 1 });
 
     this.q = fastq.promise(this.writeWorker.bind(this), 1);
   }
@@ -162,6 +170,10 @@ export default class RecordingWriter {
 
   writeLog(message: string) {
     if (!this.logStream.destroyed) this.logStream.write(message);
+  }
+
+  writeEvent(event: RecordingEvent) {
+    if (!this.closed && !this.eventsStream.destroyed) this.eventsStream.write(JSON.stringify(event) + '\n');
   }
 
   writeWebappOpusHeader(trackNo: number, continuous: boolean) {
@@ -334,5 +346,6 @@ export default class RecordingWriter {
     this.headerEncoder2.end();
     this.usersStream.end();
     this.logStream.end();
+    this.eventsStream.end();
   }
 }

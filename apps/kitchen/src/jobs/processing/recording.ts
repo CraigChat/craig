@@ -25,7 +25,8 @@ import {
   ZIP_STORE_COMPRESSED
 } from '../../util/process.js';
 import { procOpts } from '../../util/processOptions.js';
-import { getInfoText, getRecordingInfo } from '../../util/recording.js';
+import { getInfoText, getRecordingInfo, readEvents } from '../../util/recording.js';
+import { encodeSoundboardTrack, getSoundboardEvents, groupSoundboardEvents, soundboardEndFrame } from '../../util/soundboard.js';
 import { runCommand } from '../../util/subprocess.js';
 import { Job } from '../job.js';
 import { backgroundTranscription } from './transcription.js';
@@ -47,13 +48,17 @@ export async function processRecordingJob(job: Job) {
     const { info, users } = await getRecordingInfo(recFileBase, false);
     const streamTypes = await getStreamTypes({ recFileBase, cancelSignal });
     const notes = (await getNotes({ recFileBase, cancelSignal })).map((note) => ({ ...note, position: noteGranule(note) }));
-    const firstNoteGranule = notes.length ? Math.min(...notes.map((note) => note.position)) : undefined;
     const trackFiles: [number, string][] = [];
+    const soundboardFiles: { file: string; duration: number }[] = [];
     const usedStreamTypes: StreamType[] = [];
     const pOpts = procOpts();
     const projectMode = job.options?.container === 'aupzip' || job.options?.container === 'sesxzip';
     const localProcessingMode = job.options?.format?.startsWith('wavsfx') || job.options?.format?.startsWith('powersfx');
     let splitFiles = new Map<number, SplitTrack>();
+
+    const events = job.options?.soundboard && !localProcessingMode ? await readEvents(recFileBase) : null;
+    const soundboardEvents = events ? await getSoundboardEvents(events, cancelSignal) : [];
+    const eventGranules = [...notes.map((note) => note.position), ...soundboardEvents.map((event) => event.time)];
 
     async function createTrack(i: number) {
       const user = users[i];
@@ -153,17 +158,25 @@ export async function processRecordingJob(job: Job) {
     // Split tracks over one pass
     const tracks = users.map((_, i) => i + 1).filter((track) => !job.options?.ignoreTracks?.includes(track));
     job.setState({ type: 'processing', tracks: Object.fromEntries(tracks.map((track) => [track, { progress: 0, processing: true }])) });
-    // The first note becomes the origin if it's before the first data packet
+    // The first event becomes the origin if it's before the first data packet
     const split = await splitTracks({
       recFileBase,
       cancelSignal,
       outPrefix: path.join(tmpDir, 'split-'),
       tracks,
-      eventGranule: firstNoteGranule,
+      eventGranule: eventGranules.length ? Math.min(...eventGranules) : undefined,
       job
     });
     splitFiles = split.tracks;
+
+    // Shift origins of events
     for (const note of notes) note.position = Math.max(0, note.position - split.origin);
+    for (const event of soundboardEvents) event.time -= split.origin;
+    const soundboardFrames = Math.max(
+      soundboardEndFrame(soundboardEvents),
+      ...[...splitFiles.values()].map((splitFile) => Math.ceil(parseFloat(splitFile.duration) * 48000))
+    );
+
     job.setState({ type: 'encoding', tracks: {} });
 
     // Write raw.dat while processing tracks
@@ -190,6 +203,14 @@ export async function processRecordingJob(job: Job) {
       const byTrack = trackFiles.map((entry, i) => [entry, usedStreamTypes[i]] as const).sort(([[a]], [[b]]) => a - b);
       trackFiles.splice(0, trackFiles.length, ...byTrack.map(([entry]) => entry));
       usedStreamTypes.splice(0, usedStreamTypes.length, ...byTrack.map(([, type]) => type));
+
+      const audioDir = projectMode ? path.join(tmpDir, `${job.recordingId}_data`) : tmpDir;
+      for (const [name, groupEvents] of groupSoundboardEvents(soundboardEvents)) {
+        job.setState({ type: 'writing', file: name });
+        const [audioWritePath, encodeCommand] = getEncodeOptions(audioDir, name, job.options?.format);
+        await encodeSoundboardTrack({ events: groupEvents, frames: soundboardFrames, encodeCommand, audioWritePath, cancelSignal });
+        soundboardFiles.push({ file: audioWritePath, duration: soundboardFrames / 48000 });
+      }
     } else {
       // Add these ourselves
       trackFiles.splice(0, trackFiles.length, ...Array.from(splitFiles.entries()).map(([i, t]) => [i, t.file] satisfies [number, string]));
@@ -202,11 +223,26 @@ export async function processRecordingJob(job: Job) {
           trackFiles.map(([, f]) => f),
           usedStreamTypes
         );
+        let soundboardFile: string | undefined;
+        if (soundboardEvents.length) {
+          soundboardFile = path.join(tmpDir, 'soundboard.flac');
+          job.setState({ type: 'writing', file: 'soundboard' });
+          await encodeSoundboardTrack({
+            events: soundboardEvents,
+            frames: soundboardFrames,
+            encodeCommand: FormatToCommand.flac,
+            audioWritePath: soundboardFile,
+            cancelSignal
+          });
+        }
+
         job.setState({ type: 'encoding', progress: 0 });
         await encodeMix({
           recFileBase,
           cancelSignal,
           tracks,
+          soundboardFile,
+          minDuration: soundboardEndFrame(soundboardEvents) / 48000,
           job,
           encodeCommand: FormatToCommand[job.options?.format || 'flac'],
           audioWritePath: job.outputFile
@@ -257,8 +293,8 @@ export async function processRecordingJob(job: Job) {
                     '\t</labeltrack>'
                   ]
                 : []),
-              ...trackFiles.map(
-                ([, file]) =>
+              ...[...trackFiles.map(([, file]) => file), ...soundboardFiles.map(({ file }) => file)].map(
+                (file) =>
                   `\t<import filename="${path.basename(file)}" offset="0.00000000" mute="0" solo="0" height="150" minimized="0" gain="1.0" pan="0.0"/>`
               ),
               '</project>'
@@ -268,9 +304,12 @@ export async function processRecordingJob(job: Job) {
             break;
           }
           case 'sesxzip': {
-            // Keyed by track so each clip gets its own duration, in trackFiles order
-            const durations = trackFiles.map(([track]) => Number(splitFiles.get(track)!.duration));
-            const absoluteDuration = Math.max(...durations);
+            // Each clip gets its own duration, with soundboard files after the voice tracks
+            const projectFiles = [
+              ...trackFiles.map(([track, file]) => ({ file, duration: Number(splitFiles.get(track)!.duration) })),
+              ...soundboardFiles
+            ];
+            const absoluteDuration = Math.max(...projectFiles.map(({ duration }) => duration));
             const now = new Date().toISOString();
 
             const output = source`
@@ -281,8 +320,8 @@ export async function processRecordingJob(job: Job) {
                   absoluteDuration * 48000
                 )}" sampleRate="48000">
                   <tracks>
-                    ${trackFiles.map(([, file], i) => {
-                      const duration = Math.ceil(durations[i] * 48000);
+                    ${projectFiles.map(({ file, duration: fileDuration }, i) => {
+                      const duration = Math.ceil(fileDuration * 48000);
                       return stripIndent`
                         <audioTrack automationLaneOpenState="false" id="${i + 10001}" index="${i + 1}" select="true" visible="true">
                           <trackParameters trackHeight="53" trackHue="160" trackMinimized="false">
@@ -298,7 +337,7 @@ export async function processRecordingJob(job: Job) {
                         </audioTrack>
                       `;
                     })}
-                    <masterTrack automationLaneOpenState="false" id="10000" index="${trackFiles.length + 1}" select="false" visible="true">
+                    <masterTrack automationLaneOpenState="false" id="10000" index="${projectFiles.length + 1}" select="false" visible="true">
                       <trackParameters trackHeight="53" trackHue="-1" trackMinimized="false">
                         <name>Master</name>
                       </trackParameters>
@@ -358,7 +397,7 @@ export async function processRecordingJob(job: Job) {
                 </session>
 
                 <files>
-                  ${trackFiles.map(([, file], i) => `<file id="${i}" relativePath="${job.recordingId}_data/${path.basename(file)}"/>`)}
+                  ${projectFiles.map(({ file }, i) => `<file id="${i}" relativePath="${job.recordingId}_data/${path.basename(file)}"/>`)}
                 </files>
               </sesx>
             `;

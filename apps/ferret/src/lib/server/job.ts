@@ -61,7 +61,8 @@ const PostJobRecordingSchema = z.object({
     skipDynaudnorm: z
       .array(z.number())
       .refine((arr) => arr.length === new Set(arr).size, 'Array elements must be unique')
-      .optional()
+      .optional(),
+    soundboard: z.boolean().optional()
   })
 });
 
@@ -101,12 +102,14 @@ export function parseRecordingOptions(
     data.container = options.container;
     data.dynaudnorm = options.dynaudnorm;
     data.skipDynaudnorm = options.skipDynaudnorm;
+    data.soundboard = options.soundboard;
     return { valid: true, options: data };
   }
 
   // Single Track Mixed
   if (options.container === 'mix') {
     data.container = options.container;
+    data.soundboard = options.soundboard;
     if (ALLOWED_RECORDING_MIX_FORMATS.includes(options.format as any)) {
       data.format = options.format;
       return { valid: true, options: data };
@@ -120,6 +123,7 @@ export function parseRecordingOptions(
       data.format = options.format;
       data.dynaudnorm = options.dynaudnorm;
       data.skipDynaudnorm = options.skipDynaudnorm;
+      data.soundboard = options.soundboard;
       return { valid: true, options: data };
     } else return { valid: false, code: APIErrorCode.INVALID_FORMAT };
   }
