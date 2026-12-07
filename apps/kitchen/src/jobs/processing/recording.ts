@@ -56,8 +56,7 @@ export async function processRecordingJob(job: Job) {
     const localProcessingMode = job.options?.format?.startsWith('wavsfx') || job.options?.format?.startsWith('powersfx');
     let splitFiles = new Map<number, SplitTrack>();
 
-    const soundboardMode = localProcessingMode ? 'exclude' : (job.options?.soundboard ?? 'exclude');
-    const events = soundboardMode !== 'exclude' ? await readEvents(recFileBase) : null;
+    const events = job.options?.soundboard && !localProcessingMode ? await readEvents(recFileBase) : null;
     const soundboardEvents = events ? await getSoundboardEvents(events, cancelSignal) : [];
     const eventGranules = [...notes.map((note) => note.position), ...soundboardEvents.map((event) => event.time)];
 
@@ -206,7 +205,7 @@ export async function processRecordingJob(job: Job) {
       usedStreamTypes.splice(0, usedStreamTypes.length, ...byTrack.map(([, type]) => type));
 
       const audioDir = projectMode ? path.join(tmpDir, `${job.recordingId}_data`) : tmpDir;
-      for (const [name, groupEvents] of groupSoundboardEvents(soundboardEvents, soundboardMode === 'split')) {
+      for (const [name, groupEvents] of groupSoundboardEvents(soundboardEvents)) {
         job.setState({ type: 'writing', file: name });
         const [audioWritePath, encodeCommand] = getEncodeOptions(audioDir, name, job.options?.format);
         await encodeSoundboardTrack({ events: groupEvents, frames: soundboardFrames, encodeCommand, audioWritePath, cancelSignal });

@@ -61,9 +61,7 @@ export function soundboardEndFrame(events: SoundboardEvent[]) {
   return Math.max(0, ...events.map((event) => event.time + event.clip.length / 2));
 }
 
-export function groupSoundboardEvents(events: SoundboardEvent[], split: boolean) {
-  if (!split) return new Map(events.length ? [['soundboard', events]] : []);
-
+export function groupSoundboardEvents(events: SoundboardEvent[]) {
   const groups = new Map<string, SoundboardEvent[]>();
   const userGroups = new Map<string, SoundboardEvent[]>();
   for (const event of events) {

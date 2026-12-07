@@ -12,7 +12,7 @@ import {
   recordingExists,
   safeKeyCompare
 } from '$lib/server/util';
-import { APIErrorCode } from '$lib/types';
+import { APIErrorCode, type RecordingFlag } from '$lib/types';
 
 import type { RequestHandler } from './$types';
 
@@ -37,7 +37,7 @@ export const GET: RequestHandler = async ({ url, params }) => {
     if (deletedAt) return errorResponse(APIErrorCode.RECORDING_DELETED, { status: 404 }, { deletedAt });
     return errorResponse(APIErrorCode.RECORDING_NO_DATA, { status: 404 });
   }
-  const [duration, live, soundboard] = await Promise.all([
+  const [duration, live, usedSoundboard] = await Promise.all([
     getCachedRecordingDuration(id, recExists.dataStats?.size),
     isRecordingLive(id),
     hasSoundboardEvents(id)
@@ -48,7 +48,7 @@ export const GET: RequestHandler = async ({ url, params }) => {
     users: withAvatars ? recording.users : recording.users.map(({ avatar: _, ...user }) => user),
     ...(duration !== null ? { duration } : {}),
     live,
-    soundboard
+    flags: (usedSoundboard ? ['SOUNDBOARD_USED'] : []) satisfies RecordingFlag[]
   });
 };
 

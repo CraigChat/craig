@@ -62,7 +62,7 @@ const PostJobRecordingSchema = z.object({
       .array(z.number())
       .refine((arr) => arr.length === new Set(arr).size, 'Array elements must be unique')
       .optional(),
-    soundboard: z.enum(['exclude', 'split', 'combine']).optional()
+    soundboard: z.boolean().optional()
   })
 });
 
@@ -109,7 +109,7 @@ export function parseRecordingOptions(
   // Single Track Mixed
   if (options.container === 'mix') {
     data.container = options.container;
-    data.soundboard = options.soundboard === 'split' ? 'combine' : options.soundboard;
+    data.soundboard = options.soundboard;
     if (ALLOWED_RECORDING_MIX_FORMATS.includes(options.format as any)) {
       data.format = options.format;
       return { valid: true, options: data };

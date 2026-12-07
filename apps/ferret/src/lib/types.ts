@@ -96,8 +96,10 @@ export interface RecordingResponse {
   recording: MinimalRecordingInfo;
   users: Recording.RecordingUser[];
   live: boolean;
-  soundboard: boolean;
+  flags: RecordingFlag[];
 }
+
+export type RecordingFlag = 'SOUNDBOARD_USED';
 
 export interface APIErrorResponse {
   error: string;
