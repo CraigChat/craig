@@ -96,6 +96,7 @@ export interface RecordingResponse {
   recording: MinimalRecordingInfo;
   users: Recording.RecordingUser[];
   live: boolean;
+  soundboard: boolean;
 }
 
 export interface APIErrorResponse {

@@ -44,6 +44,7 @@ export interface CreateJobOptions {
     dynaudnorm?: boolean;
     skipDynaudnorm?: number[];
     includeTranscription?: TranscriptionFormatTypes;
+    soundboard?: 'exclude' | 'split' | 'combine';
 
     fg?: string;
     bg?: string;

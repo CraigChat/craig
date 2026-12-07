@@ -59,4 +59,9 @@ export interface RecordingNote {
   note: string;
 }
 
+export type RecordingEvent =
+  | { type: 'meta'; version: number }
+  | { type: 'soundboard'; time: number; userId: string; username: string | null; soundId: string; volume: number }
+  | { type: 'note'; time: number; note: string };
+
 export type StreamType = 'opus' | 'flac';

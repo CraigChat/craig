@@ -141,7 +141,15 @@ export function safeKeyCompare(a: string, b: string): boolean {
 export async function deleteRecording(recordingId: string) {
   logger.info(`Manually deleting recording ${recordingId}`);
   const recFileBase = join(REC_DIRECTORY, `${recordingId}.ogg`);
-  await Promise.all(['data', 'header1', 'header2'].map((ext) => fs.unlink(`${recFileBase}.${ext}`)));
+  await Promise.all([
+    ...['data', 'header1', 'header2'].map((ext) => fs.unlink(`${recFileBase}.${ext}`)),
+    fs.rm(`${recFileBase}.events`, { force: true })
+  ]);
+}
+
+export async function hasSoundboardEvents(recordingId: string) {
+  const events = await fs.readFile(join(REC_DIRECTORY, `${recordingId}.ogg.events`), 'utf8').catch(() => '');
+  return events.includes('"type":"soundboard"');
 }
 
 export async function markRecordingDeleted(recordingId: string, info: RecordingInfo) {

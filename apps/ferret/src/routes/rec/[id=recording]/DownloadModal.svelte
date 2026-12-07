@@ -14,6 +14,7 @@
   import Checkbox from '$components/Checkbox.svelte';
   import DynamicTranslatable from '$components/DynamicTranslatable.svelte';
   import Modal from '$components/Modal.svelte';
+  import SpreadSelect from '$components/SpreadSelect.svelte';
   import { env } from '$env/dynamic/public';
   import { ennuizelWarned } from '$lib/data';
   import { getFileIcon, loadingIcon } from '$lib/icons';
@@ -82,6 +83,12 @@
   let canIgnore = $derived(!button.noIgnore && users.length > 1);
   let ignored = new SvelteSet<number>();
   let canDownload = $derived(ignored.size !== users.length);
+  let isMix = $derived(button.options?.container === 'mix');
+  let canSoundboard = $derived(
+    page.data.soundboard && !button.ennuizel && !button.url && (button.jobType ?? 'recording') === 'recording' && !format?.includes('sfx')
+  );
+  let soundboard = $state<string | null>('exclude');
+  let includeSoundboard = $state(false);
 
   $effect(() => {
     if (excludeNormalization.size && !normalization) excludeNormalization.clear();
@@ -122,7 +129,10 @@
                 ...(excludeNormalization ? { skipDynaudnorm: [...excludeNormalization] } : {})
               }
             : {}),
-          ...(ignored.size && canIgnore ? { ignoreTracks: [...ignored] } : {})
+          ...(ignored.size && canIgnore ? { ignoreTracks: [...ignored] } : {}),
+          ...(canSoundboard
+            ? { soundboard: isMix ? (includeSoundboard ? 'combine' : 'exclude') : (soundboard as 'exclude' | 'split' | 'combine') }
+            : {})
         }
       });
   }
@@ -203,7 +213,7 @@
         </div>
       {/if}
 
-      {#if button.allowNorm || canIgnore}
+      {#if button.allowNorm || canIgnore || canSoundboard}
         <hr class="border-white/20" />
       {/if}
 
@@ -225,6 +235,29 @@
             </div>
           {/if}
         </div>
+      {/if}
+
+      {#if canSoundboard}
+        {#if isMix}
+          <div class="flex items-center justify-between">
+            <label for="dl-soundboard" class="w-full font-medium">{$t('download.modal.soundboard.include')}</label>
+            <Checkbox id="dl-soundboard" disabled={$jobPosting} bind:checked={includeSoundboard} />
+          </div>
+        {:else}
+          <div class="flex w-full flex-col gap-1">
+            <span class="font-medium">{$t('download.modal.soundboard.title')}</span>
+            <SpreadSelect
+              disabled={$jobPosting}
+              options={['exclude', 'split', 'combine']}
+              displayOptions={[
+                $t('download.modal.soundboard.exclude'),
+                $t('download.modal.soundboard.split'),
+                $t('download.modal.soundboard.combine')
+              ]}
+              bind:selected={soundboard}
+            />
+          </div>
+        {/if}
       {/if}
 
       {#if canIgnore}

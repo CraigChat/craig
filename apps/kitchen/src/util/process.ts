@@ -9,6 +9,7 @@ import { Job } from '../jobs/job.js';
 import logger from '../util/logger.js';
 import { ROOT_DIR } from './index.js';
 import { procOpts } from './processOptions.js';
+import { readEvents } from './recording.js';
 import { runCommand } from './subprocess.js';
 
 export const DEF_TIMEOUT = 14400 * 1000; // 4 hours
@@ -31,7 +32,10 @@ export function streamRecording({ recFileBase, cancelSignal }: CommonProcessOpti
 export async function getNotes({
   recFileBase,
   cancelSignal
-}: Omit<CommonProcessOptions, 'cancelSignal'> & { cancelSignal?: AbortSignal | undefined }) {
+}: Omit<CommonProcessOptions, 'cancelSignal'> & { cancelSignal?: AbortSignal | undefined }): Promise<RecordingNote[]> {
+  const events = await readEvents(recFileBase);
+  if (events) return events.flatMap((event) => (event.type === 'note' ? [{ time: (event.time / 48000).toFixed(6), note: event.note }] : []));
+
   const subprocess = runCommand(
     [['cat', ...['header1', 'header2', 'data'].map((ext) => `${recFileBase}.${ext}`)].join(' '), './cook/extnotes -f json'].join(' | '),
     { cancelSignal, shell: true, cwd: ROOT_DIR, timeout: DEF_TIMEOUT }
@@ -122,6 +126,9 @@ function getLineTimemark(line: string): [string, number] | null {
 interface EncodeMixOptions extends CommonProcessOptions {
   audioWritePath: string;
   tracks: [string, StreamType][];
+  /** Soundboard track to mix in without normalization */
+  soundboardFile?: string;
+  minDuration?: number;
   encodeCommand: string;
   job?: Job;
 }
@@ -406,19 +413,33 @@ export async function reEncodeTrack({ cancelSignal, audioWritePath }: ReEncodeTr
   else await rename(tempPath, audioWritePath);
 }
 
-export async function encodeMix({ recFileBase, tracks, cancelSignal, encodeCommand, audioWritePath, job }: EncodeMixOptions) {
-  const duration = await getDuration({ recFileBase, cancelSignal });
+export async function encodeMix({
+  recFileBase,
+  tracks,
+  soundboardFile,
+  minDuration = 0,
+  cancelSignal,
+  encodeCommand,
+  audioWritePath,
+  job
+}: EncodeMixOptions) {
+  const duration = String(Math.max(parseFloat(await getDuration({ recFileBase, cancelSignal })), minDuration));
   const pOpts = procOpts();
+
+  const inputs = tracks.map(([filename, codec]) => ({
+    input: `-codec ${codec === 'opus' ? 'libopus' : codec} -copyts -i ${filename}`,
+    filter: 'dynaudnorm'
+  }));
+  if (soundboardFile) inputs.push({ input: `-i ${soundboardFile}`, filter: 'anull' });
 
   let input = '';
   let filter = '';
   let mixFilter = '';
   let co = 0;
 
-  for (let i = 0; i < tracks.length; i++) {
-    const [filename, codec] = tracks[i];
-    input += ` -codec ${codec === 'opus' ? 'libopus' : codec} -copyts -i ${filename}`;
-    filter += `[${i}:a]dynaudnorm[aud${co}];`;
+  for (let i = 0; i < inputs.length; i++) {
+    input += ` ${inputs[i].input}`;
+    filter += `[${i}:a]${inputs[i].filter}[aud${co}];`;
     mixFilter += `[aud${co}]`;
     co++;
 
