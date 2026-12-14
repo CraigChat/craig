@@ -35,6 +35,7 @@ import { backgroundTranscription } from './transcription.js';
 
 export async function processRecordingJob(job: Job) {
   const { id, recFileBase, tmpDir } = job;
+  const soundboardDir = `${tmpDir}-soundboard`;
   const cancelSignal = job.abortController.signal;
   const streamsToClose: WriteStream[] = [];
 
@@ -57,7 +58,7 @@ export async function processRecordingJob(job: Job) {
     let splitFiles = new Map<number, SplitTrack>();
 
     const events = job.options?.soundboard && !localProcessingMode ? await readEvents(recFileBase) : null;
-    const soundboardEvents = events ? await getSoundboardEvents(events, cancelSignal) : [];
+    const soundboardEvents = events ? await getSoundboardEvents(events, soundboardDir, cancelSignal) : [];
     const eventGranules = [...notes.map((note) => note.position), ...soundboardEvents.map((event) => event.time)];
 
     async function createTrack(i: number) {
@@ -172,10 +173,6 @@ export async function processRecordingJob(job: Job) {
     // Shift origins of events
     for (const note of notes) note.position = Math.max(0, note.position - split.origin);
     for (const event of soundboardEvents) event.time -= split.origin;
-    const soundboardFrames = Math.max(
-      soundboardEndFrame(soundboardEvents),
-      ...[...splitFiles.values()].map((splitFile) => Math.ceil(parseFloat(splitFile.duration) * 48000))
-    );
 
     job.setState({ type: 'encoding', tracks: {} });
 
@@ -208,8 +205,8 @@ export async function processRecordingJob(job: Job) {
       for (const [name, groupEvents] of groupSoundboardEvents(soundboardEvents)) {
         job.setState({ type: 'writing', file: name });
         const [audioWritePath, encodeCommand] = getEncodeOptions(audioDir, name, job.options?.format);
-        await encodeSoundboardTrack({ events: groupEvents, frames: soundboardFrames, encodeCommand, audioWritePath, cancelSignal });
-        soundboardFiles.push({ file: audioWritePath, duration: soundboardFrames / 48000 });
+        const frames = await encodeSoundboardTrack({ events: groupEvents, encodeCommand, audioWritePath, cancelSignal });
+        soundboardFiles.push({ file: audioWritePath, duration: frames / 48000 });
       }
     } else {
       // Add these ourselves
@@ -229,7 +226,6 @@ export async function processRecordingJob(job: Job) {
           job.setState({ type: 'writing', file: 'soundboard' });
           await encodeSoundboardTrack({
             events: soundboardEvents,
-            frames: soundboardFrames,
             encodeCommand: FormatToCommand.flac,
             audioWritePath: soundboardFile,
             cancelSignal
@@ -433,5 +429,6 @@ export async function processRecordingJob(job: Job) {
   } finally {
     // Ensure all file streams are properly closed
     for (const stream of streamsToClose) stream.end();
+    await fs.rm(soundboardDir, { recursive: true, force: true });
   }
 }

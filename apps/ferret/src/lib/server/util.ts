@@ -147,6 +147,10 @@ export async function deleteRecording(recordingId: string) {
   ]);
 }
 
+export function getEventsStat(recordingId: string) {
+  return getStatIfExists(join(REC_DIRECTORY, `${recordingId}.ogg.events`));
+}
+
 export async function hasSoundboardEvents(recordingId: string) {
   const events = await fs.readFile(join(REC_DIRECTORY, `${recordingId}.ogg.events`), 'utf8').catch(() => '');
   return events.includes('"type":"soundboard"');

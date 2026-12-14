@@ -1,12 +1,11 @@
 import { json } from '@sveltejs/kit';
 
-import { getCachedRecordingDuration } from '$lib/server/data';
+import { getCachedRecordingDuration, getSoundboardUsedWithCache } from '$lib/server/data';
 import {
   deleteRecording,
   errorResponse,
   getRecordingDeletedAt,
   getRecordingInfo,
-  hasSoundboardEvents,
   isRecordingLive,
   markRecordingDeleted,
   recordingExists,
@@ -40,7 +39,7 @@ export const GET: RequestHandler = async ({ url, params }) => {
   const [duration, live, usedSoundboard] = await Promise.all([
     getCachedRecordingDuration(id, recExists.dataStats?.size),
     isRecordingLive(id),
-    hasSoundboardEvents(id)
+    getSoundboardUsedWithCache(id, recording.info)
   ]);
 
   return json({

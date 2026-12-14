@@ -1,8 +1,8 @@
-import type { RecordingNote } from '@craig/types/recording';
+import type { RecordingInfo, RecordingNote } from '@craig/types/recording';
 import type { APIApplication } from 'discord-api-types/v10';
 
 import { redis } from './redis';
-import { getRecordingDuration, getRecordingNotes } from './util';
+import { getEventsStat, getRecordingDuration, getRecordingNotes, hasSoundboardEvents } from './util';
 
 export type BotApplication = Pick<APIApplication, 'id' | 'name' | 'icon'>;
 
@@ -47,6 +47,28 @@ export async function getCachedRecordingDuration(id: string, dataSize?: number):
   }
 
   return null;
+}
+
+/**
+ * Whether the soundboard was used. Once it was, that's remembered until the recording expires.
+ * Until then it's rechecked whenever the events file grows.
+ */
+export async function getSoundboardUsedWithCache(id: string, info: Pick<RecordingInfo, 'startTime' | 'expiresAfter'>): Promise<boolean> {
+  const usedKey = `rec_soundboard:${id}`;
+  if ((await redis.get(usedKey)) !== null) return true;
+
+  const eventsStat = await getEventsStat(id);
+  if (!eventsStat) return false;
+  const unusedKey = `${usedKey}:${eventsStat.size}`;
+  if ((await redis.get(unusedKey)) !== null) return false;
+
+  const used = await hasSoundboardEvents(id);
+  if (used) {
+    const startTimeMs = new Date(info.startTime).getTime();
+    const expiryMs = (Number.isFinite(startTimeMs) ? startTimeMs : Date.now()) + (info.expiresAfter || 24) * 60 * 60 * 1000;
+    await redis.set(usedKey, '1', 'EX', Math.max(1, Math.ceil((expiryMs - Date.now()) / 1000)));
+  } else await redis.set(unusedKey, '0', 'EX', 24 * 60 * 60);
+  return used;
 }
 
 export async function getRecordingNotesWithCache(id: string, dataSize?: number): Promise<RecordingNote[] | false> {
