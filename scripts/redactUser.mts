@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { cancel, intro, isCancel, note, outro, select, spinner } from '@clack/prompts';
-import type { RecordingInfo, RecordingUser } from '@craig/types/recording';
+import type { RecordingEvent, RecordingInfo, RecordingUser } from '@craig/types/recording';
 
 export type UserId = string & { readonly __brand: 'UserId' };
 export type RedactedUserId = string & { readonly __brand: 'RedactedUserId' };
@@ -22,6 +22,13 @@ export type RedactedInfo = {
   text: string;
   changed: boolean;
   alreadyRedacted: boolean;
+};
+
+export type RedactedEvents = {
+  text: string;
+  changed: boolean;
+  /** Whether the target (or their hashed ID) appears in any event */
+  matched: boolean;
 };
 
 export type OggPage = {
@@ -150,6 +157,24 @@ export function redactRecordingInfo(text: string, userId: UserId, redactedId: Re
 
   const redactedText = `${JSON.stringify(redactedInfo)}\n`;
   return { text: redactedText, changed: redactedText !== text, alreadyRedacted };
+}
+
+/** Redacts soundboard events by the user in a `.events` file, keeping unparseable lines (such as a partial last line) as-is */
+export function redactRecordingEvents(text: string, userId: UserId, redactedId: RedactedUserId): RedactedEvents {
+  let matched = false;
+  const lines = text.split('\n').map((line) => {
+    let event: RecordingEvent;
+    try {
+      event = JSON.parse(line) as RecordingEvent;
+    } catch {
+      return line;
+    }
+    if (event?.type !== 'soundboard' || (event.userId !== userId && event.userId !== redactedId)) return line;
+    matched = true;
+    return JSON.stringify({ ...event, userId: redactedId, username: '[redacted]' } satisfies RecordingEvent);
+  });
+  const redactedText = lines.join('\n');
+  return { text: redactedText, changed: redactedText !== text, matched };
 }
 
 function computeOggCrc(bytes: Buffer): number {
@@ -394,7 +419,7 @@ export async function createRedactionPlan(options: {
   const files = await readdir(options.recDirectory);
   const filesByRecording = new Map<string, Set<string>>();
   for (const file of files) {
-    const match = /^(.*)\.ogg\.(data|header1|header2|users|info|log)$/.exec(file);
+    const match = /^(.*)\.ogg\.(data|header1|header2|users|info|log|events)$/.exec(file);
     if (!match) continue;
     const id = match[1]!;
     const extension = match[2]!;
@@ -404,7 +429,7 @@ export async function createRedactionPlan(options: {
   }
 
   const totalFiles = [...filesByRecording.values()].reduce(
-    (total, extensions) => total + Number(extensions.has('users')) + Number(extensions.has('info')),
+    (total, extensions) => total + Number(extensions.has('users')) + Number(extensions.has('info')) + Number(extensions.has('events')),
     0
   );
   let scannedFiles = 0;
@@ -434,6 +459,14 @@ export async function createRedactionPlan(options: {
                 if (info.changed || info.alreadyRedacted) candidates.add(id);
               })
               .finally(reportFileScanned)
+          : undefined,
+        extensions.has('events')
+          ? readFile(`${base}.events`, 'utf8')
+              .then((text) => redactRecordingEvents(text, options.userId, redactedId))
+              .then((events) => {
+                if (events.matched) candidates.add(id);
+              })
+              .finally(reportFileScanned)
           : undefined
       ]);
     } catch {
@@ -461,11 +494,16 @@ export async function createRedactionPlan(options: {
 
     const base = recordingBase(options.recDirectory, id);
     try {
-      const [usersText, infoText] = await Promise.all([readFile(`${base}.users`, 'utf8'), readFile(`${base}.info`, 'utf8')]);
+      const [usersText, infoText, eventsText] = await Promise.all([
+        readFile(`${base}.users`, 'utf8'),
+        readFile(`${base}.info`, 'utf8'),
+        extensions.has('events') ? readFile(`${base}.events`, 'utf8') : null
+      ]);
       const users = redactRecordingUsers(usersText, options.userId, redactedId);
       const targetTracks = matchingTrackNumbers(users);
-      const info = redactRecordingInfo(infoText, options.userId, redactedId, targetTracks.length > 0);
-      const needsFileWork = users.text !== usersText || info.changed;
+      const events = eventsText === null ? null : redactRecordingEvents(eventsText, options.userId, redactedId);
+      const info = redactRecordingInfo(infoText, options.userId, redactedId, targetTracks.length > 0 || !!events?.matched);
+      const needsFileWork = users.text !== usersText || info.changed || !!events?.changed;
       const needsDatabaseWork = row?.userId === options.userId;
       recordings.push({ kind: needsFileWork || needsDatabaseWork ? 'ready' : 'already-redacted', id, live, targetTracks });
     } catch (error) {
@@ -486,17 +524,23 @@ async function executeFileRedaction(
   onProgress?: (processedBytes: number, totalBytes: number) => void
 ): Promise<void> {
   const base = recordingBase(plan.recDirectory, recording.id);
-  const [usersText, infoText, headers] = await Promise.all([
+  const [usersText, infoText, headers, eventsText] = await Promise.all([
     readFile(`${base}.users`, 'utf8'),
     readFile(`${base}.info`, 'utf8'),
-    readFile(`${base}.header1`)
+    readFile(`${base}.header1`),
+    readFile(`${base}.events`, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    })
   ]);
   const users = redactRecordingUsers(usersText, plan.userId, plan.redactedId);
-  const info = redactRecordingInfo(infoText, plan.userId, plan.redactedId, matchingTrackNumbers(users).length > 0);
+  const events = eventsText === null ? null : redactRecordingEvents(eventsText, plan.userId, plan.redactedId);
+  const info = redactRecordingInfo(infoText, plan.userId, plan.redactedId, matchingTrackNumbers(users).length > 0 || !!events?.matched);
   const suffix = `.redact-${process.pid}-${randomUUID()}`;
   const dataTemp = `${base}.data${suffix}`;
   const usersTemp = `${base}.users${suffix}`;
   const infoTemp = `${base}.info${suffix}`;
+  const eventsTemp = `${base}.events${suffix}`;
   const temps: string[] = [];
 
   try {
@@ -524,12 +568,23 @@ async function executeFileRedaction(
       }
       temps.push(infoTemp);
     }
+    if (events?.changed) {
+      const handle = await open(eventsTemp, 'wx');
+      try {
+        await handle.writeFile(events.text);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      temps.push(eventsTemp);
+    }
 
     if (temps.includes(dataTemp)) await rename(dataTemp, `${base}.data`);
     if (temps.includes(usersTemp)) await rename(usersTemp, `${base}.users`);
     if (temps.includes(infoTemp)) await rename(infoTemp, `${base}.info`);
+    if (temps.includes(eventsTemp)) await rename(eventsTemp, `${base}.events`);
   } finally {
-    await Promise.all([dataTemp, usersTemp, infoTemp].map(removeIfPresent));
+    await Promise.all([dataTemp, usersTemp, infoTemp, eventsTemp].map(removeIfPresent));
   }
 }
 

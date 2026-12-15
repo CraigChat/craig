@@ -15,6 +15,7 @@ import {
   parseUserId,
   type RecordingDatabase,
   type RecordingRow,
+  redactRecordingEvents,
   redactRecordingInfo,
   redactRecordingUsers,
   reportExitCode,
@@ -116,6 +117,34 @@ function flacHeader(sampleRate: 44_100 | 48_000) {
   header[29] = (sampleRate & 0x0f) << 4;
   return header;
 }
+
+test("redactRecordingEvents redacts only the target user's soundboard events", () => {
+  const lines = [
+    '{"type":"meta","version":1}',
+    `{"type":"soundboard","time":10,"userId":"${USER_ID}","username":"Alice","soundId":"1","volume":1}`,
+    '{"type":"soundboard","time":20,"userId":"999999999999999999","username":"Bob","soundId":"2","volume":0.5}',
+    `{"type":"note","time":30,"note":"hi"}`,
+    '{"type":"soundb'
+  ];
+
+  const result = redactRecordingEvents(lines.join('\n'), parseUserId(USER_ID), REDACTED_ID);
+  const redacted = result.text.split('\n');
+
+  assert.equal(result.changed, true);
+  assert.equal(result.matched, true);
+  assert.deepEqual(JSON.parse(redacted[1]!), {
+    type: 'soundboard',
+    time: 10,
+    userId: REDACTED_ID,
+    username: '[redacted]',
+    soundId: '1',
+    volume: 1
+  });
+  assert.deepEqual([redacted[0], ...redacted.slice(2)], [lines[0], ...lines.slice(2)]);
+
+  const repeated = redactRecordingEvents(result.text, parseUserId(USER_ID), REDACTED_ID);
+  assert.deepEqual([repeated.changed, repeated.matched], [false, true]);
+});
 
 test('rewriteOggData replaces target Opus packets with duration-equivalent silence', () => {
   const headers = Buffer.concat([page(1, 0, 0n, opusHeader()), page(2, 0, 0n, opusHeader())]);
@@ -274,6 +303,40 @@ test('execution redacts completed files and database-only rows while skipping li
 
   const repeated = await createRedactionPlan({ userId: parseUserId(USER_ID), recDirectory: directory, database });
   assert.equal(repeated.recordings.find(({ id }) => id === 'completed')?.kind, 'already-redacted');
+});
+
+test('execution redacts a recording where the target only played soundboard events', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'craig-redact-events-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const otherUser = '999999999999999999';
+  await writeRecording(directory, 'soundboard');
+  const base = join(directory, 'soundboard.ogg');
+  await writeFile(`${base}.users`, `"0":{}\n,"1":{"id":"${otherUser}","username":"Bob","discriminator":"0","unknown":false}\n`);
+  await writeFile(`${base}.info`, JSON.stringify(recordingInfo(otherUser)));
+  await writeFile(
+    `${base}.events`,
+    `{"type":"meta","version":1}\n{"type":"soundboard","time":10,"userId":"${USER_ID}","username":"Alice","soundId":"1","volume":1}\n`
+  );
+  const database = new FakeDatabase([{ id: 'soundboard', userId: otherUser, endedAt: new Date() }]);
+
+  const plan = await createRedactionPlan({ userId: parseUserId(USER_ID), recDirectory: directory, database });
+  assert.deepEqual(
+    plan.recordings.map(({ id, kind }) => [id, kind]),
+    [['soundboard', 'ready']]
+  );
+
+  const report = await executeRedactionPlan({ plan, mode: 'completed-only', database });
+  assert.deepEqual(
+    report.results.map(({ id, kind }) => [id, kind]),
+    [['soundboard', 'redacted']]
+  );
+  const events = await readFile(`${base}.events`, 'utf8');
+  assert.doesNotMatch(events, new RegExp(`Alice|"${USER_ID}"`));
+  assert.match(events, new RegExp(REDACTED_ID));
+  assert.equal(JSON.parse(await readFile(`${base}.info`, 'utf8')).redacted, true);
+
+  const repeated = await createRedactionPlan({ userId: parseUserId(USER_ID), recDirectory: directory, database });
+  assert.equal(repeated.recordings[0]?.kind, 'already-redacted');
 });
 
 test('reportExitCode fails only when selected work could not be redacted', () => {

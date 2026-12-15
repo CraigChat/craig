@@ -23,6 +23,7 @@ const recNanoid = customAlphabet(alphabet, 12);
 const recIndicator = / *!?\[RECORDING\] */;
 
 export const NOTE_TRACK_NUMBER = 65536;
+const MAX_SOUNDBOARD_EVENTS = 10000;
 const USER_HARD_LIMIT = 10000;
 const MAX_ACTIVITY_LOGS = 10;
 const MAX_LATENCY_WARNING = 500;
@@ -144,6 +145,7 @@ export default class Recording {
   #sentIgnoredSSRCs = new Set<number>();
   trackNo = 1;
   notePacketNo = 0;
+  soundboardEventCount = 0;
   bytesWritten = 0;
   hardLimitHit = false;
   writer: RecordingWriter | null = null;
@@ -946,7 +948,7 @@ export default class Recording {
     this.webapp?.userSpeaking(recordingUser.track);
   }
 
-  note(note?: string) {
+  note(note: string) {
     if (this.notePacketNo === 0) {
       this.writer?.writeNoteHeader();
       this.notePacketNo++;
@@ -954,6 +956,23 @@ export default class Recording {
     const chunkTime = process.hrtime(this.startTime!);
     const chunkGranule = chunkTime[0] * 48000 + ~~(chunkTime[1] / 20833.333);
     this.writer?.writeNote(chunkGranule, this.notePacketNo++, Buffer.from('NOTE' + note));
+    this.writer?.writeEvent({ type: 'note', time: chunkGranule, note });
+  }
+
+  onVoiceChannelEffect(effect: Dysnomia.VoiceChannelEffect) {
+    if (!this.active || !this.startTime || !this.writer || effect.soundID == null) return;
+    if (this.soundboardEventCount >= MAX_SOUNDBOARD_EVENTS) return;
+    if (++this.soundboardEventCount === MAX_SOUNDBOARD_EVENTS) this.writeToLog('Soundboard event limit reached', 'recording');
+
+    const chunkTime = process.hrtime(this.startTime);
+    const time = chunkTime[0] * 48000 + ~~(chunkTime[1] / 20833.333);
+    const userId = effect.user.id;
+    const username =
+      this.users[userId]?.username ??
+      this.recorder.client.bot.users.get(userId)?.username ??
+      this.channel.voiceMembers.get(userId)?.user.username ??
+      null;
+    this.writer.writeEvent({ type: 'soundboard', time, userId, username, soundId: String(effect.soundID), volume: effect.soundVolume ?? 1 });
   }
 
   // Message handling //

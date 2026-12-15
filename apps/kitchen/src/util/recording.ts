@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 
 import { convertToTimemark } from '@craig/common';
-import type { RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
+import type { RecordingEvent, RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
 
 export async function getRecordingInfo(recFileBase: string, includeAvatars = true) {
   const [info, users] = await Promise.all([
@@ -59,4 +59,18 @@ export async function getInfoText(id: string, info: RecordingInfo, users: Record
   }
 
   return txt;
+}
+
+export async function readEvents(recFileBase: string): Promise<RecordingEvent[] | null> {
+  const data = await fs.readFile(`${recFileBase}.events`, 'utf8').catch(() => null);
+  if (data === null) return null;
+
+  const events = data.split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line) as RecordingEvent];
+    } catch {
+      return [];
+    }
+  });
+  return events.some((event) => event?.type === 'meta') ? events : null;
 }

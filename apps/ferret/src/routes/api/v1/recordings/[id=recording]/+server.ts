@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 
-import { getCachedRecordingDuration } from '$lib/server/data';
+import { getCachedRecordingDuration, getSoundboardUsedWithCache } from '$lib/server/data';
 import {
   deleteRecording,
   errorResponse,
@@ -11,7 +11,7 @@ import {
   recordingExists,
   safeKeyCompare
 } from '$lib/server/util';
-import { APIErrorCode } from '$lib/types';
+import { APIErrorCode, type RecordingFlag } from '$lib/types';
 
 import type { RequestHandler } from './$types';
 
@@ -36,13 +36,18 @@ export const GET: RequestHandler = async ({ url, params }) => {
     if (deletedAt) return errorResponse(APIErrorCode.RECORDING_DELETED, { status: 404 }, { deletedAt });
     return errorResponse(APIErrorCode.RECORDING_NO_DATA, { status: 404 });
   }
-  const [duration, live] = await Promise.all([getCachedRecordingDuration(id, recExists.dataStats?.size), isRecordingLive(id)]);
+  const [duration, live, usedSoundboard] = await Promise.all([
+    getCachedRecordingDuration(id, recExists.dataStats?.size),
+    isRecordingLive(id),
+    getSoundboardUsedWithCache(id, recording.info)
+  ]);
 
   return json({
     recording: recording.cleanInfo,
     users: withAvatars ? recording.users : recording.users.map(({ avatar: _, ...user }) => user),
     ...(duration !== null ? { duration } : {}),
-    live
+    live,
+    flags: (usedSoundboard ? ['SOUNDBOARD_USED'] : []) satisfies RecordingFlag[]
   });
 };
 

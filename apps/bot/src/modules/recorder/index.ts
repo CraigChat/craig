@@ -36,6 +36,7 @@ export default class RecorderModule extends BotModule {
   private readonly handleVoiceStateUpdate = this.onVoiceStateUpdate.bind(this);
   private readonly handleGuildLeave = this.onGuildLeave.bind(this);
   private readonly handleGuildUnavailable = this.onGuildUnavailable.bind(this);
+  private readonly handleVoiceChannelEffect = this.onVoiceChannelEffect.bind(this);
 
   constructor(client: CraigBot) {
     super(client, {
@@ -69,6 +70,7 @@ export default class RecorderModule extends BotModule {
     this.client.bot.on('voiceStateUpdate', this.handleVoiceStateUpdate);
     this.client.bot.on('guildDelete', this.handleGuildLeave);
     this.client.bot.on('guildUnavailable', this.handleGuildUnavailable);
+    this.client.bot.on('voiceChannelEffectSend', this.handleVoiceChannelEffect);
     this.cron.start();
 
     try {
@@ -89,6 +91,7 @@ export default class RecorderModule extends BotModule {
     this.client.bot.removeListener('voiceStateUpdate', this.handleVoiceStateUpdate);
     this.client.bot.removeListener('guildDelete', this.handleGuildLeave);
     this.client.bot.removeListener('guildUnavailable', this.handleGuildUnavailable);
+    this.client.bot.removeListener('voiceChannelEffectSend', this.handleVoiceChannelEffect);
     this.cron.stop();
   }
 
@@ -373,6 +376,11 @@ export default class RecorderModule extends BotModule {
         }
       }
     }
+  }
+
+  onVoiceChannelEffect(effect: Dysnomia.VoiceChannelEffect) {
+    const recording = this.recordings.get(effect.guild.id);
+    if (recording && effect.channel.id === (recording.connection?.channelID ?? recording.channel.id)) recording.onVoiceChannelEffect(effect);
   }
 
   onVoiceStateUpdate(member: Dysnomia.Member, oldState: Dysnomia.OldVoiceState) {
