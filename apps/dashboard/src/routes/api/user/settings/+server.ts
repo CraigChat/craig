@@ -20,7 +20,8 @@ const Schema = z
     driveOptions: z
       .object({
         excludeBots: z.boolean().optional(),
-        includeTranscription: z.literal([null, 'vtt', 'srt', 'txt']).optional()
+        includeTranscription: z.literal([null, 'vtt', 'srt', 'txt']).optional(),
+        includeSoundboard: z.boolean().optional()
       })
       .optional(),
     webapp: z.boolean().optional()

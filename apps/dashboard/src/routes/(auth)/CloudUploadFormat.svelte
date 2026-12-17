@@ -151,6 +151,12 @@
           disabled={$savingSettings || disabled}
           description={$t('cloud_backup.exclude_bots_desc')}
         />
+        <SwitchField
+          label={$t('cloud_backup.include_soundboard')}
+          bind:checked={() => driveOptions?.includeSoundboard ?? false, (v) => updateSettings({ driveOptions: { includeSoundboard: v } })}
+          disabled={$savingSettings || disabled}
+          description={$t('cloud_backup.include_soundboard_desc')}
+        />
         <div class="flex w-full flex-col gap-2">
           <div class="flex flex-1 flex-col gap-1">
             <span class="text-base leading-none font-medium text-neutral-200 peer-disabled:cursor-not-allowed sm:text-lg">

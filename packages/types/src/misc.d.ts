@@ -30,4 +30,5 @@ export type PlausibleTrackEvent = ((eventName: string, options?: PlausibleEventO
 export interface DriveOptions {
   excludeBots?: boolean;
   includeTranscription?: TranscriptionFormatTypes | null;
+  includeSoundboard?: boolean;
 }

@@ -263,6 +263,8 @@ app.post<{ Params: { id: string; userId: string }; Querystring: { locale?: strin
       jobOptions.includeTranscription = driveOptions.includeTranscription;
     }
 
+    if (driveOptions?.includeSoundboard) jobOptions.soundboard = true;
+
     const job = jobManager.createJob({
       jobType: 'recording',
       id,
