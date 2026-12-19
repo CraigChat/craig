@@ -11,34 +11,46 @@ const TIERS = {
   'Someone that wants MP3 apparently.': 100
 } as const;
 
-async function ensureUserExists(userId: string) {
+async function ensureUsersExist(userIds: string[]) {
   return db
     .insertInto('User')
-    .values({ id: userId })
+    .values(userIds.map((id) => ({ id })))
     .onConflict((oc) => oc.column('id').doNothing())
     .execute();
 }
 
-async function createEntitlement(userId: string, tier: number, note?: string, expiresAt?: Date) {
-  await ensureUserExists(userId);
+async function createEntitlements(userIds: string[], tier: number, note?: string, expiresAt?: Date) {
+  await ensureUsersExist(userIds);
 
-  const entitlement = await db
+  const entitlements = await db
     .insertInto('Entitlement')
-    .values({ userId, source: DEVELOPER_SOURCE, tier, note, expiresAt })
+    .values(userIds.map((userId) => ({ userId, source: DEVELOPER_SOURCE, tier, note, expiresAt })))
     .onConflict((oc) => oc.columns(['userId', 'source']).doUpdateSet({ tier, note, expiresAt }))
     .returningAll()
-    .executeTakeFirstOrThrow();
+    .execute();
 
-  await updateRewardTiers([userId]);
+  await updateRewardTiers(userIds);
 
-  return entitlement;
+  return entitlements;
 }
 
-async function revokeEntitlement(userId: string) {
-  const result = await db.deleteFrom('Entitlement').where('userId', '=', userId).where('source', '=', DEVELOPER_SOURCE).executeTakeFirst();
-  if (!result.numDeletedRows) return;
+async function revokeEntitlements(userIds: string[]) {
+  const result = await db.deleteFrom('Entitlement').where('userId', 'in', userIds).where('source', '=', DEVELOPER_SOURCE).executeTakeFirst();
+  if (!result.numDeletedRows) return 0;
 
-  await updateRewardTiers([userId]);
+  await updateRewardTiers(userIds);
+  return Number(result.numDeletedRows);
+}
+
+function parseUserIds(value: string) {
+  return [
+    ...new Set(
+      value
+        .split(',')
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0)
+    )
+  ];
 }
 
 function exitCancelled(): never {
@@ -59,22 +71,28 @@ async function main() {
 
   if (isCancel(action)) exitCancelled();
 
-  const userId = await text({
-    message: 'Enter the user ID',
+  const userIdInput = await text({
+    message: 'Enter the user ID(s), comma separated',
     validate: (value) => {
-      if (value.length === 0) return 'User ID is required';
+      const ids = parseUserIds(value ?? '');
+      if (ids.length === 0) return 'At least one user ID is required';
+      const invalid = ids.find((id) => !/^\d+$/.test(id));
+      if (invalid) return `Invalid user ID: ${invalid}`;
     }
   });
 
-  if (isCancel(userId)) exitCancelled();
+  if (isCancel(userIdInput)) exitCancelled();
+
+  const userIds = parseUserIds(userIdInput);
+  const plural = userIds.length === 1 ? 'entitlement' : 'entitlements';
 
   if (action === 'revoke') {
     const s = spinner();
-    s.start('Revoking entitlement...');
-    await revokeEntitlement(userId);
+    s.start(`Revoking ${plural} for ${userIds.length} user(s)...`);
+    const revoked = await revokeEntitlements(userIds);
     s.stop('Done.');
 
-    outro('Entitlement revoked successfully');
+    outro(`Revoked ${revoked} ${revoked === 1 ? 'entitlement' : 'entitlements'}`);
     return;
   }
 
@@ -128,11 +146,11 @@ async function main() {
   }
 
   const s = spinner();
-  s.start('Pushing entitlement...');
-  await createEntitlement(userId, tier, note, expiryDate);
+  s.start(`Pushing ${plural} for ${userIds.length} user(s)...`);
+  await createEntitlements(userIds, tier, note, expiryDate);
   s.stop('Done.');
 
-  outro('Entitlement updated successfully');
+  outro(`Updated ${userIds.length} ${plural} successfully`);
 }
 
 main()
