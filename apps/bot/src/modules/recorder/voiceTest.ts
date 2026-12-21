@@ -1,13 +1,14 @@
 import { access } from 'node:fs/promises';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
 import DiscordJsOpus from '@discordjs/opus';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { stripIndents } from 'common-tags';
+import { AudioPlayer, type VoiceConnection, VoiceConnectionDestroyedReason, type VoiceConnectionDestroyedState } from 'mediaweasel';
 import { ButtonStyle, ComponentType, MessageFlags } from 'slash-create';
 
 import { TFunction } from '../../i18n.js';
+import { whenReady } from '../../util.js';
 import type RecorderModule from './index.js';
 
 const PACKET_TIME = 960; // 20ms
@@ -44,8 +45,8 @@ export default class VoiceTest {
   state: VoiceTestState = VoiceTestState.IDLE;
   stateDescription?: string;
 
-  connection: Dysnomia.VoiceConnection | null = null;
-  receiver: Dysnomia.VoiceDataStream | null = null;
+  connection: VoiceConnection | null = null;
+  player: AudioPlayer | null = null;
 
   messageChannelID: string | null = null;
   messageID: string | null = null;
@@ -102,7 +103,7 @@ export default class VoiceTest {
     if (this.state !== VoiceTestState.RECORDING) return;
 
     clearTimeout(this.recordingTimer);
-    this.connection!.stopPlaying();
+    this.player!.stop();
     const hasAudio = Array.from(this.userPackets.values()).some((packets) => packets.length > 0);
     if (!hasAudio) {
       this.state = VoiceTestState.NO_AUDIO;
@@ -131,17 +132,17 @@ export default class VoiceTest {
   }
 
   async connect() {
-    const connection = await this.channel.join({ opusOnly: true });
+    const connection = this.recorder.client.joinVoice(this.channel);
     this.connection = connection;
-    const receiver = connection.receive('opus');
-    receiver.on('data', this.onData.bind(this));
-    this.receiver = receiver;
-
+    this.player = new AudioPlayer(connection);
+    connection.on('opus', (timestamp, _sequence, userID, data) => this.onData(data, userID, timestamp));
     connection.on('unknown', this.onConnectionUnknown.bind(this));
-    connection.on('disconnect', this.onConnectionDisconnect.bind(this));
+    connection.on('destroyed', this.onConnectionDestroyed.bind(this));
+
+    await whenReady(connection);
 
     // Get voice & rtc worker versions
-    connection.sendWS(16, {});
+    connection.sendPacket(16, {});
   }
 
   async playSound(filename: string): Promise<void> {
@@ -149,40 +150,10 @@ export default class VoiceTest {
 
     try {
       await access(filePath);
-      this.connection!.play(filePath, { format: 'ogg' });
-      return this.waitForPlayer();
     } catch (e) {
-      return Promise.resolve();
+      return;
     }
-  }
-
-  waitForPlayer() {
-    return new Promise<void>((resolve, reject) => {
-      const onEnd = () => {
-        cleanup();
-        resolve();
-      };
-
-      const onError = (err: Error) => {
-        cleanup();
-        reject(err);
-      };
-
-      const onDisconnect = (err?: Error) => {
-        cleanup();
-        reject(err || new Error('Voice connection disconnected during playback'));
-      };
-
-      const cleanup = () => {
-        this.connection!.removeListener('end', onEnd);
-        this.connection!.removeListener('error', onError);
-        this.connection!.removeListener('disconnect', onDisconnect);
-      };
-
-      this.connection!.once('end', onEnd);
-      this.connection!.once('error', onError);
-      this.connection!.once('disconnect', onDisconnect);
-    });
+    await this.player!.play(filePath);
   }
 
   async playRecordedAudio() {
@@ -276,18 +247,11 @@ export default class VoiceTest {
       }
     }
 
-    const stream = new Readable({
-      read() {
-        this.push(frames.length === 0 ? null : frames.shift());
-      }
-    });
-
-    this.connection!.play(stream, { format: 'opusPackets' });
-    return this.waitForPlayer();
+    await this.player!.play(frames);
   }
 
-  async onData(data: Buffer, userID: string, timestamp: number) {
-    if (!this.active || this.state !== VoiceTestState.RECORDING) return;
+  async onData(data: Buffer, userID: string | undefined, timestamp: number) {
+    if (!this.active || this.state !== VoiceTestState.RECORDING || !userID) return;
 
     // Check for zero packets
     if (data[0] === 0) {
@@ -305,12 +269,12 @@ export default class VoiceTest {
     this.userPackets.get(userID)!.push(chunk);
   }
 
-  async onConnectionDisconnect(err?: Error) {
+  async onConnectionDestroyed(state: VoiceConnectionDestroyedState, err?: Error) {
     if (!this.active) return;
-    this.recorder.logger.debug(`Voice test ${this.guildId} disconnected`, err);
+    this.recorder.logger.debug(`Voice test ${this.guildId} disconnected (${state.reason})`, err);
     this.recorder.traceVoiceError({
       connection: this.connection,
-      code: err ? this.recorder.parseVoiceDisconnectCode(err) : undefined,
+      code: state.reason === VoiceConnectionDestroyedReason.WebSocketClose ? state.closeCode : undefined,
       voiceVersion: this.voiceVersion,
       rtcWorkerVersion: this.rtcWorkerVersion
     });
@@ -471,9 +435,8 @@ export default class VoiceTest {
 
   cleanup() {
     this.active = false;
-    this.channel.leave();
+    this.player?.stop();
+    this.recorder.client.leaveVoice(this.guildId, this.connection);
     this.recorder.voiceTests.delete(this.guildId);
-    this.connection?.removeAllListeners('disconnect');
-    this.connection?.removeAllListeners('unknown');
   }
 }

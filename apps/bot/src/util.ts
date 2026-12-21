@@ -1,6 +1,7 @@
 import { db, getGuildBlessing, getRewardTier } from '@craig/db';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { stripIndentTransformer, TemplateTag } from 'common-tags';
+import type { VoiceConnection, VoiceConnectionDestroyedState } from 'mediaweasel';
 import {
   AnyComponent,
   ButtonStyle,
@@ -23,6 +24,22 @@ import { cacheData } from './redis.js';
 export const version = packageJson.version;
 
 export const userAgent = `CraigBot (https://craig.chat ${version}) Node.js/${process.version}`;
+
+// Rejects once mediaweasel has given up on its own rejoin attempts
+export function whenReady(connection: VoiceConnection) {
+  if (connection.state.status === 'ready') return Promise.resolve(connection);
+  return new Promise<VoiceConnection>((resolve, reject) => {
+    const onReady = () => {
+      connection.off('destroyed', onDestroyed);
+      resolve(connection);
+    };
+    const onDestroyed = (state: VoiceConnectionDestroyedState, error?: Error) => {
+      connection.off('ready', onReady);
+      reject(error ?? new Error(`Voice connection destroyed (${state.reason})`));
+    };
+    connection.once('ready', onReady).once('destroyed', onDestroyed);
+  });
+}
 
 let lastBanUpdate = 0;
 let bans: { id: string; type: number }[] = [];

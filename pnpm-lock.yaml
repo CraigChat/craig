@@ -241,9 +241,6 @@ importers:
       '@sentry/node':
         specifier: ^11.28.0
         version: 11.28.0(rollup@4.63.1)
-      '@snazzah/davey':
-        specifier: ^0.2.1
-        version: 0.2.1
       '@snazzah/emoji-sync':
         specifier: ^0.1.2
         version: 0.1.2
@@ -271,15 +268,15 @@ importers:
       ioredis:
         specifier: 'catalog:'
         version: 6.2.0(supports-color@8.1.1)
+      mediaweasel:
+        specifier: ^0.0.3
+        version: 0.0.3
       nanoid:
         specifier: 'catalog:'
         version: 6.0.2
       slash-create:
         specifier: ^7.2.0
         version: 7.2.0(fastify@5.12.10)
-      sodium-native:
-        specifier: ^5.2.2
-        version: 5.2.2(bare-events@2.8.3)
       verkit:
         specifier: ^0.5.0
         version: 0.5.0
@@ -2891,32 +2888,62 @@ packages:
   '@stablelib/aead@1.0.1':
     resolution: {integrity: sha512-q39ik6sxGHewqtO0nP4BuSe3db5G1fEJE8ukvngS2gLkBXyy6E7pLubhbYgnkDFv6V8cWaxcE4Xn0t6LWcJkyg==}
 
+  '@stablelib/aead@2.0.0':
+    resolution: {integrity: sha512-U/RMANRxbT/ahIpYsPSiFwDFNjADHdnCFfmo09MO1ai2XmerPAOPtMl0qmX7XVvygnACC6ijKDyHBoT2rGyElg==}
+
   '@stablelib/binary@1.0.1':
     resolution: {integrity: sha512-ClJWvmL6UBM/wjkvv/7m5VP3GMr9t0osr4yVgLZsLCOz4hGN9gIAFEqnJ0TsSMAN+n840nf2cHZnA5/KFqHC7Q==}
+
+  '@stablelib/binary@2.0.1':
+    resolution: {integrity: sha512-U9iAO8lXgEDONsA0zPPSgcf3HUBNAqHiJmSHgZz62OvC3Hi2Bhc5kTnQ3S1/L+sthDTHtCMhcEiklmIly6uQ3w==}
 
   '@stablelib/chacha20poly1305@1.0.1':
     resolution: {integrity: sha512-MmViqnqHd1ymwjOQfghRKw2R/jMIGT3wySN7cthjXCBdO+qErNPUBnRzqNpnvIwg7JBCg3LdeCZZO4de/yEhVA==}
 
+  '@stablelib/chacha20poly1305@2.0.1':
+    resolution: {integrity: sha512-kOoBsXbDPVRlelzXl+5WViycgM19lD7lF3Bc3KWI+DzId0Stc2HlxAfSc+Xpn3RgqSCl1ZNTXr33LegqBhBBaw==}
+
   '@stablelib/chacha@1.0.1':
     resolution: {integrity: sha512-Pmlrswzr0pBzDofdFuVe1q7KdsHKhhU24e8gkEwnTGOmlC7PADzLVxGdn2PoNVBBabdg0l/IfLKg6sHAbTQugg==}
+
+  '@stablelib/chacha@2.0.1':
+    resolution: {integrity: sha512-lS1FqtNqofxe2vLkRsLli2m3x/XanUyAYRphLhdHumKeIsLbjbCXdCq3Pf/eWiO7G3QlSG5ViqnoVjktzfLWMg==}
 
   '@stablelib/constant-time@1.0.1':
     resolution: {integrity: sha512-tNOs3uD0vSJcK6z1fvef4Y+buN7DXhzHDPqRLSXUel1UfqMB1PWNsnnAezrKfEwTLpN0cGH2p9NNjs6IqeD0eg==}
 
+  '@stablelib/constant-time@2.0.1':
+    resolution: {integrity: sha512-0NWPogffRm+UWBH0+iM5otZmNrVe5OHFIvyoNIVankMAYOQzMwcdVALOVPrB5Ho0dST+Oc3H8/hPh65Z8R/uew==}
+
   '@stablelib/int@1.0.1':
     resolution: {integrity: sha512-byr69X/sDtDiIjIV6m4roLVWnNNlRGzsvxw+agj8CIEazqWGOQp2dTYgQhtyVXV9wpO6WyXRQUzLV/JRNumT2w==}
+
+  '@stablelib/int@2.0.1':
+    resolution: {integrity: sha512-Ht63fQp3wz/F8U4AlXEPb7hfJOIILs8Lq55jgtD7KueWtyjhVuzcsGLSTAWtZs3XJDZYdF1WcSKn+kBtbzupww==}
 
   '@stablelib/poly1305@1.0.1':
     resolution: {integrity: sha512-1HlG3oTSuQDOhSnLwJRKeTRSAdFNVB/1djy2ZbS35rBSJ/PFqx9cf9qatinWghC2UbfOYD8AcrtbUQl8WoxabA==}
 
+  '@stablelib/poly1305@2.0.1':
+    resolution: {integrity: sha512-D8xfZcL/5zeVARJ9I2fZOUCnZvsJx8G4JDQvD+ecsnaCildPtqZDwqqjtOc4cfHAdScrMjOzUVsssjXUTBw3YQ==}
+
   '@stablelib/wipe@1.0.1':
     resolution: {integrity: sha512-WfqfX/eXGiAd3RJe4VU2snh/ZPwtSjLG4ynQ/vYzvghTh7dHFcI1wl+nrkWG6lGhukOxOsUHfv8dUXr58D0ayg==}
+
+  '@stablelib/wipe@2.0.1':
+    resolution: {integrity: sha512-1eU2K9EgOcV4qc9jcP6G72xxZxEm5PfeI5H55l08W95b4oRJaqhmlWRc4xZAm6IVSKhVNxMi66V67hCzzuMTAg==}
 
   '@stablelib/xchacha20@1.0.1':
     resolution: {integrity: sha512-1YkiZnFF4veUwBVhDnDYwo6EHeKzQK4FnLiO7ezCl/zu64uG0bCCAUROJaBkaLH+5BEsO3W7BTXTguMbSLlWSw==}
 
+  '@stablelib/xchacha20@2.0.1':
+    resolution: {integrity: sha512-k55pNv7gIM4mUPU00+nJYTxKiUVNwAtsgrridC0aIU5cVbw9u6qP99x8ENu5eiwOEhZUNg+p3tTOLooCeAOJQA==}
+
   '@stablelib/xchacha20poly1305@1.0.1':
     resolution: {integrity: sha512-B1Abj0sMJ8h3HNmGnJ7vHBrAvxuNka6cJJoZ1ILN7iuacXp7sUYcgOVEOTLWj+rtQMpspY9tXSCRLPmN1mQNWg==}
+
+  '@stablelib/xchacha20poly1305@2.0.1':
+    resolution: {integrity: sha512-OUZnnPsd4y5ConoMtADkxiz308vcYrpFT7hzTgXLo5UMyu7aPAP0FaOM+aJAnV+GHBoWp+2ncDOhvtho3VDp7g==}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -4938,6 +4965,10 @@ packages:
 
   mediabunny@1.66.8:
     resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
+
+  mediaweasel@0.0.3:
+    resolution: {integrity: sha512-gevkRhQdGVPLLdxfUHdOU9ijqVXu/WCPH1lI+rUx4a1LJbK1RkDsce5HcZ0ngiaVLn+B2c3/iN+zxrEbAfUxHw==}
+    engines: {node: '>=20.0.0'}
 
   memoizee@0.4.17:
     resolution: {integrity: sha512-DGqD7Hjpi/1or4F/aYAspXKNm5Yili0QDAFAY4QYvpqpgiY6+1jOfqpmByzjxbWd/T9mChbCArXAbDAsTm5oXA==}
@@ -7758,10 +7789,16 @@ snapshots:
   '@stablelib/aead@1.0.1':
     optional: true
 
+  '@stablelib/aead@2.0.0': {}
+
   '@stablelib/binary@1.0.1':
     dependencies:
       '@stablelib/int': 1.0.1
     optional: true
+
+  '@stablelib/binary@2.0.1':
+    dependencies:
+      '@stablelib/int': 2.0.1
 
   '@stablelib/chacha20poly1305@1.0.1':
     dependencies:
@@ -7773,17 +7810,35 @@ snapshots:
       '@stablelib/wipe': 1.0.1
     optional: true
 
+  '@stablelib/chacha20poly1305@2.0.1':
+    dependencies:
+      '@stablelib/aead': 2.0.0
+      '@stablelib/binary': 2.0.1
+      '@stablelib/chacha': 2.0.1
+      '@stablelib/constant-time': 2.0.1
+      '@stablelib/poly1305': 2.0.1
+      '@stablelib/wipe': 2.0.1
+
   '@stablelib/chacha@1.0.1':
     dependencies:
       '@stablelib/binary': 1.0.1
       '@stablelib/wipe': 1.0.1
     optional: true
 
+  '@stablelib/chacha@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/wipe': 2.0.1
+
   '@stablelib/constant-time@1.0.1':
     optional: true
 
+  '@stablelib/constant-time@2.0.1': {}
+
   '@stablelib/int@1.0.1':
     optional: true
+
+  '@stablelib/int@2.0.1': {}
 
   '@stablelib/poly1305@1.0.1':
     dependencies:
@@ -7791,8 +7846,15 @@ snapshots:
       '@stablelib/wipe': 1.0.1
     optional: true
 
+  '@stablelib/poly1305@2.0.1':
+    dependencies:
+      '@stablelib/constant-time': 2.0.1
+      '@stablelib/wipe': 2.0.1
+
   '@stablelib/wipe@1.0.1':
     optional: true
+
+  '@stablelib/wipe@2.0.1': {}
 
   '@stablelib/xchacha20@1.0.1':
     dependencies:
@@ -7800,6 +7862,12 @@ snapshots:
       '@stablelib/chacha': 1.0.1
       '@stablelib/wipe': 1.0.1
     optional: true
+
+  '@stablelib/xchacha20@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/chacha': 2.0.1
+      '@stablelib/wipe': 2.0.1
 
   '@stablelib/xchacha20poly1305@1.0.1':
     dependencies:
@@ -7809,6 +7877,14 @@ snapshots:
       '@stablelib/wipe': 1.0.1
       '@stablelib/xchacha20': 1.0.1
     optional: true
+
+  '@stablelib/xchacha20poly1305@2.0.1':
+    dependencies:
+      '@stablelib/aead': 2.0.0
+      '@stablelib/chacha20poly1305': 2.0.1
+      '@stablelib/constant-time': 2.0.1
+      '@stablelib/wipe': 2.0.1
+      '@stablelib/xchacha20': 2.0.1
 
   '@standard-schema/spec@1.1.0': {}
 
@@ -8537,7 +8613,8 @@ snapshots:
 
   axobject-query@4.1.0: {}
 
-  b4a@1.8.1: {}
+  b4a@1.8.1:
+    optional: true
 
   balanced-match@1.0.2: {}
 
@@ -8547,6 +8624,7 @@ snapshots:
     dependencies:
       bare-module-resolve: 1.12.2
       bare-semver: 1.0.3
+    optional: true
 
   bare-ansi-escapes@2.2.3(bare-events@2.8.3):
     dependencies:
@@ -8555,6 +8633,7 @@ snapshots:
       - bare-abort-controller
       - bare-events
       - react-native-b4a
+    optional: true
 
   bare-assert@1.2.0(bare-events@2.8.3):
     dependencies:
@@ -8564,8 +8643,10 @@ snapshots:
       - bare-buffer
       - bare-events
       - react-native-b4a
+    optional: true
 
-  bare-events@2.8.3: {}
+  bare-events@2.8.3:
+    optional: true
 
   bare-inspect@3.1.4(bare-events@2.8.3):
     dependencies:
@@ -8576,12 +8657,15 @@ snapshots:
       - bare-buffer
       - bare-events
       - react-native-b4a
+    optional: true
 
   bare-module-resolve@1.12.2:
     dependencies:
       bare-semver: 1.0.3
+    optional: true
 
-  bare-semver@1.0.3: {}
+  bare-semver@1.0.3:
+    optional: true
 
   bare-stream@2.13.1(bare-events@2.8.3):
     dependencies:
@@ -8591,8 +8675,10 @@ snapshots:
       bare-events: 2.8.3
     transitivePeerDependencies:
       - react-native-b4a
+    optional: true
 
-  bare-type@1.1.0: {}
+  bare-type@1.1.0:
+    optional: true
 
   base64-js@1.5.1: {}
 
@@ -9210,6 +9296,7 @@ snapshots:
       bare-events: 2.8.3
     transitivePeerDependencies:
       - bare-abort-controller
+    optional: true
 
   execa@10.2.1:
     dependencies:
@@ -9249,7 +9336,8 @@ snapshots:
 
   fast-diff@1.3.0: {}
 
-  fast-fifo@1.3.2: {}
+  fast-fifo@1.3.2:
+    optional: true
 
   fast-json-stable-stringify@2.1.0: {}
 
@@ -9908,6 +9996,16 @@ snapshots:
       '@types/dom-mediacapture-transform': 0.1.11
       '@types/dom-webcodecs': 0.1.13
 
+  mediaweasel@0.0.3:
+    dependencies:
+      '@snazzah/davey': 0.2.1
+      '@stablelib/xchacha20poly1305': 2.0.1
+      discord-api-types: 0.38.64
+      ws: 8.23.3
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   memoizee@0.4.17:
     dependencies:
       d: 1.0.2
@@ -10386,6 +10484,7 @@ snapshots:
       bare-addon-resolve: 1.10.0
     transitivePeerDependencies:
       - bare-url
+    optional: true
 
   require-directory@2.1.1: {}
 
@@ -10760,6 +10859,7 @@ snapshots:
       - bare-events
       - bare-url
       - react-native-b4a
+    optional: true
 
   sonic-boom@4.2.0:
     dependencies:
@@ -10796,6 +10896,7 @@ snapshots:
     transitivePeerDependencies:
       - bare-abort-controller
       - react-native-b4a
+    optional: true
 
   string-width@4.2.3:
     dependencies:
@@ -10966,12 +11067,14 @@ snapshots:
     transitivePeerDependencies:
       - bare-abort-controller
       - react-native-b4a
+    optional: true
 
   text-decoder@1.2.7:
     dependencies:
       b4a: 1.8.1
     transitivePeerDependencies:
       - react-native-b4a
+    optional: true
 
   text-hex@1.0.0: {}
 
@@ -11261,7 +11364,8 @@ snapshots:
 
   which-command@0.1.0: {}
 
-  which-runtime@1.3.2: {}
+  which-runtime@1.3.2:
+    optional: true
 
   which@2.0.2:
     dependencies:

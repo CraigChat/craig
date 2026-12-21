@@ -3,6 +3,7 @@ import { getSemaphore } from '@henrygd/semaphore';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { CronJob } from 'cron';
 import { access, mkdir } from 'fs/promises';
+import type { VoiceConnection } from 'mediaweasel';
 import path from 'path';
 import { ComponentType, MessageFlags } from 'slash-create';
 import { isLessThan } from 'verkit';
@@ -10,6 +11,7 @@ import { isLessThan } from 'verkit';
 import type { CraigBot } from '../../bot.js';
 import { checkMaintenance } from '../../redis.js';
 import { BotModule } from '../../runtime.js';
+import { whenReady } from '../../util.js';
 import Recording, { RecordingState } from './recording.js';
 import { VoiceTestState } from './voiceTest.js';
 
@@ -19,7 +21,7 @@ const VOICE_OBSERVATORY_TIMEOUT = 1500;
 const SYSTEM_NOTIFICATION_TIMEOUT = 5000;
 
 interface VoiceTraceOptions {
-  connection: Dysnomia.VoiceConnection | null;
+  connection: VoiceConnection | null;
   voiceVersion?: string;
   rtcWorkerVersion?: string;
   code?: number;
@@ -151,16 +153,11 @@ export default class RecorderModule extends BotModule {
     });
   }
 
-  traceVoiceTimeout(connection: Dysnomia.VoiceConnection | null) {
+  traceVoiceTimeout(connection: VoiceConnection | null) {
     this.postVoiceObservatory('/v1/traces/error', {
       endpoint: connection?.endpoint?.host,
       code: 0
     });
-  }
-
-  parseVoiceDisconnectCode(err: Error) {
-    const match = err.message.match(/\b(\d{4})\b/);
-    return match ? Number(match[1]) : undefined;
   }
 
   private postVoiceObservatory(path: string, body: Record<string, string | number | undefined>) {
@@ -317,8 +314,7 @@ export default class RecorderModule extends BotModule {
     // Make craig leave from dead channels
     const guildIds = [...new Set<string>(badRecordings.map((r) => r.guildId))];
     for (const guildId of guildIds) {
-      const recording = this.recordings.get(guildId);
-      if (recording) continue;
+      if (this.recordings.has(guildId) || this.voiceTests.has(guildId)) continue;
 
       const guild = this.client.bot.guilds.get(guildId);
       if (!guild) continue;
@@ -327,8 +323,9 @@ export default class RecorderModule extends BotModule {
         Dysnomia.StageChannel | Dysnomia.VoiceChannel;
       if (!channel) continue;
 
-      await channel.join().catch(() => null);
-      channel.leave();
+      const connection = this.client.joinVoice(channel);
+      await whenReady(connection).catch(() => null);
+      this.client.leaveVoice(guildId, connection);
     }
 
     // Warn users
@@ -379,7 +376,7 @@ export default class RecorderModule extends BotModule {
 
   onVoiceChannelEffect(effect: Dysnomia.VoiceChannelEffect) {
     const recording = this.recordings.get(effect.guild.id);
-    if (recording && effect.channel.id === (recording.connection?.channelID ?? recording.channel.id)) recording.onVoiceChannelEffect(effect);
+    if (recording && effect.channel.id === (recording.connection?.channelId ?? recording.channel.id)) recording.onVoiceChannelEffect(effect);
   }
 
   onVoiceStateUpdate(member: Dysnomia.Member, oldState: Dysnomia.OldVoiceState) {
