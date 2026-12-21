@@ -106,7 +106,7 @@ export default class ServerSettings extends GeneralCommand<typeof options> {
         ephemeral: true
       };
 
-    switch (ctx.subcommands[0]) {
+    switch (ctx.subcommand) {
       case 'view': {
         return {
           embeds: [
@@ -120,45 +120,40 @@ export default class ServerSettings extends GeneralCommand<typeof options> {
           ephemeral: true
         };
       }
-      case 'access-role': {
-        switch (ctx.subcommand) {
-          case 'access-role add': {
-            const roleID = ctx.options['access-role'].add.role;
-            if (accessRoles && accessRoles.includes(roleID))
-              return {
-                content: t('server_settings.already_access_role'),
-                ephemeral: true
-              };
-            const newRoles = [...(accessRoles ? accessRoles.filter((r) => guild.roles.has(r)) : []), roleID];
-            await this.db
-              .insertInto('Guild')
-              .values({ id: ctx.guildID, accessRoles: newRoles })
-              .onConflict((oc) => oc.column('id').doUpdateSet({ accessRoles: newRoles }))
-              .execute();
-            return {
-              content: t('server_settings.added_access_role', { role: `<@&${roleID}>` }),
-              ephemeral: true
-            };
-          }
-          case 'access-role remove': {
-            const roleID = ctx.options['access-role'].remove.role;
-            if (!accessRoles || !accessRoles.includes(roleID))
-              return {
-                content: t('server_settings.not_access_role'),
-                ephemeral: true
-              };
-            await this.db
-              .updateTable('Guild')
-              .set({ accessRoles: accessRoles.filter((r) => r !== roleID).filter((r) => guild.roles.has(r)) })
-              .where('id', '=', ctx.guildID)
-              .execute();
-            return {
-              content: t('server_settings.removed_access_role', { role: `<@&${roleID}>` }),
-              ephemeral: true
-            };
-          }
-        }
-        break;
+      case 'access-role add': {
+        const roleID = ctx.options['access-role'].add.role;
+        if (accessRoles && accessRoles.includes(roleID))
+          return {
+            content: t('server_settings.already_access_role'),
+            ephemeral: true
+          };
+        const newRoles = [...(accessRoles ? accessRoles.filter((r) => guild.roles.has(r)) : []), roleID];
+        await this.db
+          .insertInto('Guild')
+          .values({ id: ctx.guildID, accessRoles: newRoles })
+          .onConflict((oc) => oc.column('id').doUpdateSet({ accessRoles: newRoles }))
+          .execute();
+        return {
+          content: t('server_settings.added_access_role', { role: `<@&${roleID}>` }),
+          ephemeral: true
+        };
+      }
+      case 'access-role remove': {
+        const roleID = ctx.options['access-role'].remove.role;
+        if (!accessRoles || !accessRoles.includes(roleID))
+          return {
+            content: t('server_settings.not_access_role'),
+            ephemeral: true
+          };
+        await this.db
+          .updateTable('Guild')
+          .set({ accessRoles: accessRoles.filter((r) => r !== roleID).filter((r) => guild.roles.has(r)) })
+          .where('id', '=', ctx.guildID)
+          .execute();
+        return {
+          content: t('server_settings.removed_access_role', { role: `<@&${roleID}>` }),
+          ephemeral: true
+        };
       }
     }
 
