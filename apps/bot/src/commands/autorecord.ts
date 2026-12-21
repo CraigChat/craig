@@ -1,89 +1,91 @@
 import { getGuildAccessRoles, getGuildBlessing } from '@craig/db';
-import { ButtonStyle, ChannelType, CommandContext, CommandOptionType, ComponentType, SlashCreator } from 'slash-create';
+import { ButtonStyle, ChannelType, CommandOptionType, ComponentType, defineOptions, SlashCreator } from 'slash-create';
 
 import { processCooldown } from '../redis.js';
 import GeneralCommand from '../slashCommand.js';
 import { checkBan, checkRecordingPermission, parseRewards } from '../util.js';
 
-export default class AutoRecord extends GeneralCommand {
+const options = defineOptions([
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'view',
+    description: 'View auto-recorded channels.',
+    options: [
+      {
+        type: CommandOptionType.CHANNEL,
+        name: 'channel',
+        description: 'The channel to view.',
+        channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE]
+      }
+    ]
+  },
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'on',
+    description: 'Activate auto-recording on a channel.',
+    options: [
+      {
+        type: CommandOptionType.CHANNEL,
+        name: 'channel',
+        description: 'The channel to auto-record in.',
+        channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE],
+        required: true
+      },
+      {
+        type: CommandOptionType.INTEGER,
+        name: 'minimum',
+        description: 'The minimum amount of members to auto-record on, regardless of triggers.',
+        min_value: 0,
+        max_value: 99
+      },
+      {
+        type: CommandOptionType.STRING,
+        name: 'triggers',
+        description: 'The members or roles that trigger the auto-recording. Mention users/roles inside this option.'
+      },
+      {
+        type: CommandOptionType.CHANNEL,
+        name: 'post-channel',
+        description: 'The channel to post recording panels to when an auto-recording starts.',
+        channel_types: [
+          ChannelType.GUILD_TEXT,
+          ChannelType.GUILD_PUBLIC_THREAD,
+          ChannelType.GUILD_PRIVATE_THREAD,
+          ChannelType.GUILD_VOICE,
+          ChannelType.GUILD_STAGE_VOICE
+        ]
+      }
+    ]
+  },
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'off',
+    description: 'Deactivate auto-recording on a channel.',
+    options: [
+      {
+        type: CommandOptionType.CHANNEL,
+        name: 'channel',
+        description: 'The channel to turn off auto-recording in.',
+        channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE],
+        required: true
+      }
+    ]
+  },
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'prune',
+    description: 'Remove auto-record rules for channels that no longer exist.'
+  }
+]);
+
+export default class AutoRecord extends GeneralCommand<typeof options> {
   constructor(creator: SlashCreator) {
     super(creator, {
       name: 'autorecord',
       description: 'Manage auto-record settings.',
       deferEphemeral: true,
       dmPermission: false,
-      options: [
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'view',
-          description: 'View auto-recorded channels.',
-          options: [
-            {
-              type: CommandOptionType.CHANNEL,
-              name: 'channel',
-              description: 'The channel to view.',
-              channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE]
-            }
-          ]
-        },
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'on',
-          description: 'Activate auto-recording on a channel.',
-          options: [
-            {
-              type: CommandOptionType.CHANNEL,
-              name: 'channel',
-              description: 'The channel to auto-record in.',
-              channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE],
-              required: true
-            },
-            {
-              type: CommandOptionType.INTEGER,
-              name: 'minimum',
-              description: 'The minimum amount of members to auto-record on, regardless of triggers.',
-              min_value: 0,
-              max_value: 99
-            },
-            {
-              type: CommandOptionType.STRING,
-              name: 'triggers',
-              description: 'The members or roles that trigger the auto-recording. Mention users/roles inside this option.'
-            },
-            {
-              type: CommandOptionType.CHANNEL,
-              name: 'post-channel',
-              description: 'The channel to post recording panels to when an auto-recording starts.',
-              channel_types: [
-                ChannelType.GUILD_TEXT,
-                ChannelType.GUILD_PUBLIC_THREAD,
-                ChannelType.GUILD_PRIVATE_THREAD,
-                ChannelType.GUILD_VOICE,
-                ChannelType.GUILD_STAGE_VOICE
-              ]
-            }
-          ]
-        },
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'off',
-          description: 'Deactivate auto-recording on a channel.',
-          options: [
-            {
-              type: CommandOptionType.CHANNEL,
-              name: 'channel',
-              description: 'The channel to turn off auto-recording in.',
-              channel_types: [ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE],
-              required: true
-            }
-          ]
-        },
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'prune',
-          description: 'Remove auto-record rules for channels that no longer exist.'
-        }
-      ]
+      options
     });
   }
 
@@ -97,7 +99,7 @@ export default class AutoRecord extends GeneralCommand {
       .executeTakeFirst();
   }
 
-  async run(ctx: CommandContext) {
+  async run(ctx: this['$context']) {
     const [t] = this.createT(ctx);
     if (!ctx.guildID) return t('responses.guild_only');
     const guild = this.client.bot.guilds.get(ctx.guildID);
@@ -159,7 +161,7 @@ export default class AutoRecord extends GeneralCommand {
         ephemeral: true
       };
 
-    switch (ctx.subcommands[0]) {
+    switch (ctx.subcommand) {
       case 'view': {
         if (ctx.options.view.channel) {
           const autoRecording = await this.findAutoRecord(ctx.guildID, ctx.options.view.channel);
@@ -248,11 +250,11 @@ export default class AutoRecord extends GeneralCommand {
             ephemeral: true
           };
 
-        const channel = ctx.options.on.channel as string;
+        const channel = ctx.options.on.channel;
         const min = ctx.options.on.minimum ?? 0;
         const triggerUsers = ctx.users.map((u) => u.id);
         const triggerRoles = ctx.roles.map((r) => r.id);
-        const postChannel = ctx.options.on['post-channel'] as string;
+        const postChannel = ctx.options.on['post-channel'];
 
         if (min === 0 && triggerUsers.length <= 0 && triggerRoles.length <= 0)
           return {
@@ -296,7 +298,7 @@ export default class AutoRecord extends GeneralCommand {
         };
       }
       case 'off': {
-        const channel = ctx.options.off.channel as string;
+        const channel = ctx.options.off.channel;
 
         const autoRecording = await this.findAutoRecord(ctx.guildID, channel);
 
