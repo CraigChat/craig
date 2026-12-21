@@ -1,11 +1,52 @@
 import { getGuildAccessRoles } from '@craig/db';
-import { ButtonStyle, CommandContext, CommandOptionType, ComponentType, SlashCreator } from 'slash-create';
+import { ButtonStyle, CommandOptionType, ComponentType, defineOptions, SlashCreator } from 'slash-create';
 
 import { processCooldown } from '../redis.js';
 import GeneralCommand from '../slashCommand.js';
 import { checkBan, mainBotCommandOnly } from '../util.js';
 
-export default class ServerSettings extends GeneralCommand {
+const options = defineOptions([
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'view',
+    description: 'View server settings.'
+  },
+  {
+    type: CommandOptionType.SUB_COMMAND_GROUP,
+    name: 'access-role',
+    description: 'Manage access roles.',
+    options: [
+      {
+        type: CommandOptionType.SUB_COMMAND,
+        name: 'add',
+        description: 'Add an access role.',
+        options: [
+          {
+            type: CommandOptionType.ROLE,
+            name: 'role',
+            description: 'The role to add.',
+            required: true
+          }
+        ]
+      },
+      {
+        type: CommandOptionType.SUB_COMMAND,
+        name: 'remove',
+        description: 'Remove an access role.',
+        options: [
+          {
+            type: CommandOptionType.ROLE,
+            name: 'role',
+            description: 'The role to remove.',
+            required: true
+          }
+        ]
+      }
+    ]
+  }
+]);
+
+export default class ServerSettings extends GeneralCommand<typeof options> {
   constructor(creator: SlashCreator) {
     super(creator, {
       name: 'server-settings',
@@ -13,50 +54,11 @@ export default class ServerSettings extends GeneralCommand {
       deferEphemeral: true,
       dmPermission: false,
       guildIDs: mainBotCommandOnly,
-      options: [
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'view',
-          description: 'View server settings.'
-        },
-        {
-          type: CommandOptionType.SUB_COMMAND_GROUP,
-          name: 'access-role',
-          description: 'Manage access roles.',
-          options: [
-            {
-              type: CommandOptionType.SUB_COMMAND,
-              name: 'add',
-              description: 'Add an access role.',
-              options: [
-                {
-                  type: CommandOptionType.ROLE,
-                  name: 'role',
-                  description: 'The role to add.',
-                  required: true
-                }
-              ]
-            },
-            {
-              type: CommandOptionType.SUB_COMMAND,
-              name: 'remove',
-              description: 'Remove an access role.',
-              options: [
-                {
-                  type: CommandOptionType.ROLE,
-                  name: 'role',
-                  description: 'The role to remove.',
-                  required: true
-                }
-              ]
-            }
-          ]
-        }
-      ]
+      options
     });
   }
 
-  async run(ctx: CommandContext) {
+  async run(ctx: this['$context']) {
     const [t] = this.createT(ctx);
     if (!ctx.guildID) return t('responses.guild_only');
     const guild = this.client.bot.guilds.get(ctx.guildID);
@@ -119,8 +121,8 @@ export default class ServerSettings extends GeneralCommand {
         };
       }
       case 'access-role': {
-        switch (ctx.subcommands[1]) {
-          case 'add': {
+        switch (ctx.subcommand) {
+          case 'access-role add': {
             const roleID = ctx.options['access-role'].add.role;
             if (accessRoles && accessRoles.includes(roleID))
               return {
@@ -138,7 +140,7 @@ export default class ServerSettings extends GeneralCommand {
               ephemeral: true
             };
           }
-          case 'remove': {
+          case 'access-role remove': {
             const roleID = ctx.options['access-role'].remove.role;
             if (!accessRoles || !accessRoles.includes(roleID))
               return {

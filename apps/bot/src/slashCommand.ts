@@ -5,7 +5,8 @@ import {
   CommandContext,
   SlashCommand,
   SlashCommandOptions,
-  SlashCreator
+  SlashCreator,
+  TypedCommandOptions
 } from 'slash-create';
 
 import type { CraigBot } from './bot.js';
@@ -28,8 +29,8 @@ function localizeOptions(options: ApplicationCommandOption[], path: string) {
   }
 }
 
-export default abstract class GeneralCommand extends SlashCommand {
-  constructor(creator: SlashCreator, opts: SlashCommandOptions) {
+export default abstract class GeneralCommand<Options extends readonly ApplicationCommandOption[] = any> extends SlashCommand<any, Options> {
+  constructor(creator: SlashCreator, opts: SlashCommandOptions & TypedCommandOptions<Options>) {
     super(creator, opts);
   }
 

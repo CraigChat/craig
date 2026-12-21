@@ -1,6 +1,6 @@
 import { getGuildBlessing } from '@craig/db';
 import Dysnomia from '@projectdysnomia/dysnomia';
-import { ButtonStyle, CommandContext, CommandOptionType, ComponentType, SlashCreator } from 'slash-create';
+import { ButtonStyle, CommandOptionType, ComponentType, defineOptions, SlashCreator, TypedCommandContext } from 'slash-create';
 
 import type { TFunction } from '../i18n.js';
 import { processCooldown } from '../redis.js';
@@ -11,29 +11,31 @@ const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT = 10000;
 
-export default class BotProfile extends GeneralCommand {
+const options = defineOptions([
+  {
+    type: CommandOptionType.SUB_COMMAND,
+    name: 'edit',
+    description: "Edit the bot's server profile.",
+    options: [
+      { type: CommandOptionType.ATTACHMENT, name: 'avatar', description: 'The avatar to set.' },
+      { type: CommandOptionType.ATTACHMENT, name: 'banner', description: 'The banner to set.' }
+    ]
+  },
+  { type: CommandOptionType.SUB_COMMAND, name: 'reset', description: "Reset the bot's server profile." }
+]);
+
+export default class BotProfile extends GeneralCommand<typeof options> {
   constructor(creator: SlashCreator) {
     super(creator, {
       name: 'bot-profile',
       description: "Update the bot's server profile.",
       deferEphemeral: true,
       dmPermission: false,
-      options: [
-        {
-          type: CommandOptionType.SUB_COMMAND,
-          name: 'edit',
-          description: "Edit the bot's server profile.",
-          options: [
-            { type: CommandOptionType.ATTACHMENT, name: 'avatar', description: 'The avatar to set.' },
-            { type: CommandOptionType.ATTACHMENT, name: 'banner', description: 'The banner to set.' }
-          ]
-        },
-        { type: CommandOptionType.SUB_COMMAND, name: 'reset', description: "Reset the bot's server profile." }
-      ]
+      options
     });
   }
 
-  async run(ctx: CommandContext) {
+  async run(ctx: this['$context']) {
     const [t] = this.createT(ctx);
 
     if (!ctx.guildID) return t('responses.guild_only');
@@ -58,7 +60,7 @@ export default class BotProfile extends GeneralCommand {
     }
     if (!ctx.member!.permissions.has('MANAGE_GUILD')) return { content: t('botprofile.need_perms'), ephemeral: true };
 
-    switch (ctx.subcommands[0]) {
+    switch (ctx.subcommand) {
       case 'edit':
         return this.edit(ctx, guild, t);
       case 'reset':
@@ -72,12 +74,12 @@ export default class BotProfile extends GeneralCommand {
     return { content: t('responses.unknown_subcommand'), ephemeral: true };
   }
 
-  private async edit(ctx: CommandContext, guild: Dysnomia.Guild, t: TFunction) {
+  private async edit(ctx: Extract<TypedCommandContext<typeof options>, { subcommand: 'edit' }>, guild: Dysnomia.Guild, t: TFunction) {
     const avatarAttachmentID = ctx.options.edit.avatar;
     const bannerAttachmentID = ctx.options.edit.banner;
     if (!avatarAttachmentID && !bannerAttachmentID) return { content: t('botprofile.no_edit'), ephemeral: true };
-    const avatar = ctx.attachments.get(avatarAttachmentID);
-    const banner = ctx.attachments.get(bannerAttachmentID);
+    const avatar = avatarAttachmentID ? ctx.attachments.get(avatarAttachmentID) : undefined;
+    const banner = bannerAttachmentID ? ctx.attachments.get(bannerAttachmentID) : undefined;
     for (const [name, attachment] of [
       ['avatar', avatar],
       ['banner', banner]
