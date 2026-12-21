@@ -19,9 +19,9 @@
   "dependencies": {
     "@craig/common": "workspace:*",
     "@craig/logger": "workspace:*",
-    "@fastify/helmet": "^13.1.1",
-    "@fastify/rate-limit": "^11.2.0",
-    "@fastify/websocket": "^11.3.3",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/websocket": "^11.3.8",
     "fastify": "catalog:",
     "nanoid": "catalog:",
     "ws": "catalog:"

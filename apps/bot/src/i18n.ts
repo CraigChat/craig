@@ -58,7 +58,6 @@ export const init = (localePath = process.env.BOT_LOCALE_FOLDER || defaultLocale
 
   initPromise = (async () => {
     await i18next.use(Backend).init({
-      showSupportNotice: false,
       fallbackLng: 'en',
       ns: ['bot'],
       defaultNS: 'bot',

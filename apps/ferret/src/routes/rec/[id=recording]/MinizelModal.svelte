@@ -333,7 +333,7 @@
 <Modal>
   {#snippet title()}
     {$t('download.minizel.title')}
-    <span class="rounded-full bg-purple-400 px-2 py-1 text-xs font-bold uppercase text-black">{$t('common.beta')}</span>
+    <span class="rounded-full bg-purple-400 px-2 py-1 text-xs font-bold text-black uppercase">{$t('common.beta')}</span>
   {/snippet}
   {#if processState === 'idle'}
     <div class="text-sm sm:text-base">

@@ -143,11 +143,11 @@
     <div class="mb-4 flex flex-col items-center gap-2 rounded-lg border-2 border-red-600 bg-red-500/25 p-4 text-center text-white sm:flex-row">
       <Icon icon={xIcon} class="size-6" />
       <b>{$t('connection_responses.connect_failed', { values: { service: services[fromQuery!] ?? '<unknown>' } })}</b>
-      <span
-        >{errorQuery?.startsWith('__')
+      <span>
+        {errorQuery?.startsWith('__')
           ? $t(`connection_errors.${errorQuery.slice(2)}`, { values: { service: services[fromQuery!] ?? '<unknown>' } })
-          : errorQuery}</span
-      >
+          : errorQuery}
+      </span>
     </div>
   {/if}
 

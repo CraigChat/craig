@@ -25,7 +25,7 @@
   let unsupported = !('Notification' in window);
   let notifications = new Map<number, Notification>();
 
-  function onStatusUpdate(status: Kitchen.JobStatus) {
+  function onStatusUpdate({ data: status }: { data: Kitchen.JobStatus }) {
     if (document.visibilityState === 'visible' || !$jobNotify || permission !== true) return;
     const text = `${$t(status === 'complete' ? 'notification.job.complete' : status === 'error' ? 'notification.job.error' : 'notification.job.cancelled')} (${recording.id})`;
     const id = Date.now() + Math.round(Math.random() * 1000);

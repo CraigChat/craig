@@ -25,7 +25,7 @@
 
 <div class="flex w-full flex-col items-start gap-1">
   <button
-    class="group -ml-1 flex cursor-pointer w-[calc(100%+0.5rem)] items-center justify-between gap-2 rounded-md p-1 transition-all hover:bg-white/10"
+    class="group -ml-1 flex w-[calc(100%+0.5rem)] cursor-pointer items-center justify-between gap-2 rounded-md p-1 transition-all hover:bg-white/10"
     onclick={() => {
       if (allUsersIgnored && expanded) return;
       expanded = !expanded;
@@ -45,7 +45,7 @@
     {#if expanded}
       {#each users as user (user.track)}
         <button
-          class={clsx('flex gap-1 cursor-pointer rounded-full px-2 transition-all', {
+          class={clsx('flex cursor-pointer gap-1 rounded-full px-2 transition-all', {
             'bg-red-500/10 text-red-500 line-through hover:bg-red-500/25 hover:text-red-200': ignored.has(user.track),
             'bg-zinc-800 hover:bg-zinc-700 hover:text-white': !ignored.has(user.track)
           })}

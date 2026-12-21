@@ -19,13 +19,13 @@
     "prisma": "prisma"
   },
   "dependencies": {
-    "kysely": "^0.29.7",
-    "pg": "^8.23.0",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1",
     "prisma": "^7.10.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "prisma-kysely": "^3.2.1",
+    "prisma-kysely": "^3.2.2",
     "tsdown": "catalog:"
   }
 }

@@ -54,7 +54,7 @@
     {@const isMaintenance = incident.status === 'maintenance'}
     <div
       class={[
-        'z-1 inline-flex flex-col items-center gap-2 rounded-2xl bg-linear-to-t from-zinc-900 px-4 py-2 shadow-section ring-2 sm:flex-row sm:justify-between',
+        'shadow-section z-1 inline-flex flex-col items-center gap-2 rounded-2xl bg-linear-to-t from-zinc-900 px-4 py-2 ring-2 sm:flex-row sm:justify-between',
         isMaintenance ? 'to-blue-950 ring-blue-600' : 'to-red-950 ring-red-600'
       ]}
     >
@@ -71,7 +71,7 @@
           href="{env.PUBLIC_STATUS_SITE}/incidents/{incident.id}"
           target="_blank"
           class={[
-            'flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 transition-all active:opacity-75',
+            'flex items-center gap-1 rounded-md px-2 py-1 whitespace-nowrap transition-all active:opacity-75',
             isMaintenance ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'
           ]}
         >

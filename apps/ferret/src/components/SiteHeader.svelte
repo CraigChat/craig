@@ -30,7 +30,7 @@
     >
       Craig
       {#if envTag}
-        <span class={clsx('pointer-events-none absolute -bottom-2 right-0 rounded text-xs font-bold leading-none', envTag.color)}>
+        <span class={clsx('pointer-events-none absolute right-0 -bottom-2 rounded text-xs leading-none font-bold', envTag.color)}>
           {envTag.label}
         </span>
       {/if}

@@ -13,7 +13,7 @@
 </script>
 
 <Modal title={$t('download.wdiu.name')}>
-  <div class="whitespace-break-spaces text-sm sm:text-base">
+  <div class="text-sm whitespace-break-spaces sm:text-base">
     <DynamicTranslatable
       template={$t('download.wdiu.content')}
       replacements={{

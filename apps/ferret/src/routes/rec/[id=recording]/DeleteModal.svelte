@@ -73,7 +73,7 @@
       {$t('recording.delete_modal.delete_key')}
     </label>
     <input
-      class="peer rounded-md border-2 border-zinc-700 bg-zinc-800 px-2 py-1 outline-none transition-colors placeholder:text-zinc-500 focus:border-teal-500 active:border-teal-400 data-[errored]:border-red-600"
+      class="peer rounded-md border-2 border-zinc-700 bg-zinc-800 px-2 py-1 transition-colors outline-none placeholder:text-zinc-500 focus:border-teal-500 active:border-teal-400 data-[errored]:border-red-600"
       type="text"
       data-errored={keyInvalid ? 'true' : undefined}
       placeholder="123456789"
@@ -97,7 +97,7 @@
       <div class="relative">
         <span class="transition-opacity" class:opacity-0={deleting}>{$t('recording.delete_modal.confirm')}</span>
         <div
-          class="absolute bottom-0 left-0 right-0 top-0 flex scale-150 items-center justify-center transition-opacity"
+          class="absolute top-0 right-0 bottom-0 left-0 flex scale-150 items-center justify-center transition-opacity"
           class:opacity-0={!deleting}
           class:opacity-100={deleting}
         >

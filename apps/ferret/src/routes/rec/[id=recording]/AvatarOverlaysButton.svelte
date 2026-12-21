@@ -33,7 +33,7 @@
     <span class="text-bg text-sm text-neutral-300">{$t('download.avatar_overlays.button_description')}</span>
   </div>
 
-  <div class="pointer-events-none absolute bottom-0 right-0 top-0 flex flex-col justify-center gap-2 opacity-50 md:opacity-100">
+  <div class="pointer-events-none absolute top-0 right-0 bottom-0 flex flex-col justify-center gap-2 opacity-50 md:opacity-100">
     <div class="flex gap-4 transition-all group-hover:-translate-x-2 group-hover:gap-6">
       {#each range(3) as i}
         {@const index = i * 2}
@@ -45,7 +45,7 @@
             alt={$t('common.avatar')}
             class="h-full w-full rounded-full bg-black"
           />
-          <div class="absolute left-0 top-0 h-full w-full rounded-full ring-2 ring-green-500 group-hover:animate-pulse"></div>
+          <div class="absolute top-0 left-0 h-full w-full rounded-full ring-2 ring-green-500 group-hover:animate-pulse"></div>
         </div>
       {/each}
     </div>
@@ -60,14 +60,14 @@
             alt={$t('common.avatar')}
             class="h-full w-full rounded-full bg-black"
           />
-          <div class="absolute left-0 top-0 h-full w-full rounded-full ring-2 ring-green-500 group-hover:animate-pulse"></div>
+          <div class="absolute top-0 left-0 h-full w-full rounded-full ring-2 ring-green-500 group-hover:animate-pulse"></div>
         </div>
       {/each}
     </div>
   </div>
 
   <div
-    class="absolute bottom-0 left-0 right-0 h-16 bg-linear-to-t from-zinc-700/90 to-transparent transition-all group-hover:h-8 group-hover:from-zinc-600/90"
+    class="absolute right-0 bottom-0 left-0 h-16 bg-linear-to-t from-zinc-700/90 to-transparent transition-all group-hover:h-8 group-hover:from-zinc-600/90"
   ></div>
 </button>
 
@@ -75,7 +75,7 @@
   <Portal target="body">
     <div
       transition:fade={{ duration: 100 }}
-      class="fixed bottom-0 left-0 right-0 top-0 z-30 flex select-none items-end justify-center bg-black/40 backdrop-blur-xs md:items-center md:px-8"
+      class="fixed top-0 right-0 bottom-0 left-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-xs select-none md:items-center md:px-8"
       aria-hidden="true"
       onclick={onModalClick}
     >

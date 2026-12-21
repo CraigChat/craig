@@ -45,7 +45,7 @@ export default class RecorderModule extends BotModule {
     });
 
     this.recordingPath = path.resolve(this.client.config.craig.recordingFolder);
-    this.cron = new CronJob('* * * * *', this.onCron.bind(this), null, false, 'America/New_York');
+    this.cron = CronJob.from({ cronTime: '* * * * *', onTick: this.onCron.bind(this), start: false, timeZone: 'America/New_York' });
   }
 
   /** Claim a guild's recording so subsequent requests don't run over */
@@ -324,8 +324,7 @@ export default class RecorderModule extends BotModule {
       if (!guild) continue;
 
       const channel = guild.channels.get(badRecordings.find((r) => r.guildId === guildId)!.channelId) as
-        | Dysnomia.StageChannel
-        | Dysnomia.VoiceChannel;
+        Dysnomia.StageChannel | Dysnomia.VoiceChannel;
       if (!channel) continue;
 
       await channel.join().catch(() => null);

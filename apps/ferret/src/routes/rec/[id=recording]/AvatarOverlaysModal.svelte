@@ -67,7 +67,7 @@
         alt={$t('common.avatar')}
         class="h-full w-full rounded-full bg-black"
       />
-      <div class="absolute left-0 top-0 h-full w-full animate-pulse rounded-full ring-2 md:ring-4" style:--tw-ring-color={glowHex}></div>
+      <div class="absolute top-0 left-0 h-full w-full animate-pulse rounded-full ring-2 md:ring-4" style:--tw-ring-color={glowHex}></div>
     </div>
   {/each}
 
@@ -133,7 +133,7 @@
     <div class="relative">
       <span class="transition-opacity" class:opacity-0={$jobPosting}>{$t('common.download')}</span>
       <div
-        class="absolute bottom-0 left-0 right-0 top-0 flex scale-150 items-center justify-center transition-opacity"
+        class="absolute top-0 right-0 bottom-0 left-0 flex scale-150 items-center justify-center transition-opacity"
         class:opacity-0={!$jobPosting}
         class:opacity-100={$jobPosting}
       >

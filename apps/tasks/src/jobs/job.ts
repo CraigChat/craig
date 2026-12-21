@@ -14,7 +14,7 @@ export abstract class TaskJob {
   ) {}
 
   start() {
-    const cron = new CronJob(this.time, () => this.runOnce(), null, false, TASKS_TIMEZONE);
+    const cron = CronJob.from({ cronTime: this.time, onTick: () => this.runOnce(), start: false, timeZone: TASKS_TIMEZONE });
     cron.start();
     return cron;
   }

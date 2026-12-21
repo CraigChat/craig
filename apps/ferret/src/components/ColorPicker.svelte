@@ -38,7 +38,7 @@
   {disabled}
   bind:this={button}
 >
-  <div class="h-4 w-4 rounded-full ring-2 ring-inset ring-black/20" style:background-color={hex}></div>
+  <div class="h-4 w-4 rounded-full ring-2 ring-black/20 ring-inset" style:background-color={hex}></div>
   <span class="font-mono">{hex}</span>
 </button>
 

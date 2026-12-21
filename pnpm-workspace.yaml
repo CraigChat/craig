@@ -7,18 +7,18 @@ catalog:
   '@henrygd/semaphore': ^0.1.0
   clsx: ^2.1.1
   common-tags: ^1.8.2
-  cron: ^4.3.4
+  cron: ^5.0.0
   destr: ^2.0.5
-  execa: ^10.1.0
-  fastify: ^5.12.1
-  ws: ^8.22.0
-  '@types/ws': ^8.18.1
-  ioredis: ^6.0.0
-  nanoid: ^6.0.1
-  tsdown: 0.22.14
-  tsx: ^4.23.13
+  execa: ^10.2.1
+  fastify: ^5.12.10
+  ws: ^8.23.3
+  '@types/ws': ^8.18.2
+  ioredis: ^6.2.0
+  nanoid: ^6.0.2
+  tsdown: 0.23.10
+  tsx: ^4.23.16
   typescript: ^7.0.2
-  zod: ^4.3.5
+  zod: ^4.6.7
 allowBuilds:
   '@sentry/cli': false
   '@discordjs/opus': true

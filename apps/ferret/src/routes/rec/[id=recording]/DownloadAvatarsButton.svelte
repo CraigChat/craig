@@ -93,19 +93,19 @@
   </div>
 
   <div
-    class={`pointer-events-none absolute -bottom-4 -right-4 top-0 flex items-end opacity-50 transition-all group-hover:-bottom-2 group-hover:-right-2 ${
+    class={`pointer-events-none absolute top-0 -right-4 -bottom-4 flex items-end opacity-50 transition-all group-hover:-right-2 group-hover:-bottom-2 ${
       !loading ? 'md:opacity-100' : ''
     }`}
   >
     <FallbackImage
       {...displayUsers[2] ? { src: getAvatar(displayUsers[2]), fallbackSrc: AVATAR_PLACEHOLDER } : { src: AVATAR_PLACEHOLDER }}
       alt={$t('common.avatar')}
-      class="-mb-12 -mr-12 h-20 w-20 rounded bg-zinc-800/50 shadow-sm backdrop-blur transition-all group-hover:-mr-8"
+      class="-mr-12 -mb-12 h-20 w-20 rounded bg-zinc-800/50 shadow-sm backdrop-blur transition-all group-hover:-mr-8"
     />
     <FallbackImage
       {...displayUsers[1] ? { src: getAvatar(displayUsers[1]), fallbackSrc: AVATAR_PLACEHOLDER } : { src: AVATAR_PLACEHOLDER }}
       alt={$t('common.avatar')}
-      class="-mb-4 -mr-8 h-20 w-20 rounded bg-zinc-800/50 shadow-sm backdrop-blur transition-all group-hover:-mr-4"
+      class="-mr-8 -mb-4 h-20 w-20 rounded bg-zinc-800/50 shadow-sm backdrop-blur transition-all group-hover:-mr-4"
     />
     <FallbackImage
       {...displayUsers[0] ? { src: getAvatar(displayUsers[0]), fallbackSrc: AVATAR_PLACEHOLDER } : { src: AVATAR_PLACEHOLDER }}
@@ -115,7 +115,7 @@
   </div>
 
   <div
-    class="absolute bottom-0 left-0 right-0 h-16 bg-linear-to-t from-zinc-700/90 to-transparent transition-all group-hover:h-8 group-hover:from-zinc-600/90"
+    class="absolute right-0 bottom-0 left-0 h-16 bg-linear-to-t from-zinc-700/90 to-transparent transition-all group-hover:h-8 group-hover:from-zinc-600/90"
   ></div>
 </button>
 

@@ -1,6 +1,6 @@
 import * as util from 'node:util';
 
-import chalk, { Chalk } from 'chalk';
+import chalk, { type ChalkInstance } from 'chalk';
 import dayjs from 'dayjs';
 import winston, { format } from 'winston';
 
@@ -12,14 +12,14 @@ interface LoggerOptions {
 }
 
 export class Logger {
-  #levelColors: { [level: string]: Chalk } = {
+  #levelColors: { [level: string]: ChalkInstance } = {
     info: chalk.black.bgCyan,
     warn: chalk.black.bgYellow,
     error: chalk.black.bgRed,
     debug: chalk.magenta.bgBlack
   };
 
-  #colorPool: Chalk[] = [
+  #colorPool: ChalkInstance[] = [
     chalk.black.bgCyan,
     chalk.black.bgYellow,
     chalk.black.bgRed,

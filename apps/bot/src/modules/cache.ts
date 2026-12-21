@@ -16,7 +16,7 @@ export default class CacheModule extends BotModule {
       description: 'Cache management'
     });
 
-    this.cron = new CronJob('0 * * * *', this.onCron.bind(this), null, false, 'America/New_York');
+    this.cron = CronJob.from({ cronTime: '0 * * * *', onTick: this.onCron.bind(this), start: false, timeZone: 'America/New_York' });
   }
 
   load() {

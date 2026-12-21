@@ -14,7 +14,7 @@ export default class ShardUtilModule extends ShardManagerModule {
       name: 'shardutil',
       description: 'Shard utility'
     });
-    this.cron = new CronJob('*/10 * * * *', this.onCron.bind(this), null, false, 'America/New_York');
+    this.cron = CronJob.from({ cronTime: '*/10 * * * *', onTick: this.onCron.bind(this), start: false, timeZone: 'America/New_York' });
   }
 
   load() {

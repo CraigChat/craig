@@ -240,7 +240,7 @@
         <div class="flex items-center justify-between">
           <label for="dl-soundboard" class="flex w-full items-center gap-2 font-medium">
             {$t('download.modal.include_soundboard')}
-            <span class="rounded-full bg-teal-400 px-2 py-0.5 text-xs font-bold uppercase text-black shadow-[0_0_5px] shadow-teal-300/75">
+            <span class="rounded-full bg-teal-400 px-2 py-0.5 text-xs font-bold text-black uppercase shadow-[0_0_5px] shadow-teal-300/75">
               {$t('common.new')}
             </span>
           </label>
@@ -263,7 +263,7 @@
         <div class="relative">
           <span class="transition-opacity" class:opacity-0={$jobPosting}>{$t('common.download')}</span>
           <div
-            class="absolute bottom-0 left-0 right-0 top-0 flex scale-150 items-center justify-center transition-opacity"
+            class="absolute top-0 right-0 bottom-0 left-0 flex scale-150 items-center justify-center transition-opacity"
             class:opacity-0={!$jobPosting}
             class:opacity-100={$jobPosting}
           >

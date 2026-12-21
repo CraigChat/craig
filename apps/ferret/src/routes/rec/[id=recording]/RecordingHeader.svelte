@@ -107,10 +107,10 @@
   </div>
 {/snippet}
 
-<div class="z-[1] inline-flex flex-col items-start justify-start rounded-2xl bg-zinc-900 shadow-section">
-  <div class="inline-flex w-full flex-col items-center justify-center gap-3 px-6 pb-1 pt-4 text-left sm:flex-row sm:gap-6 sm:pb-4 sm:text-center">
+<div class="shadow-section z-[1] inline-flex flex-col items-start justify-start rounded-2xl bg-zinc-900">
+  <div class="inline-flex w-full flex-col items-center justify-center gap-3 px-6 pt-4 pb-1 text-left sm:flex-row sm:gap-6 sm:pb-4 sm:text-center">
     <div
-      class="relative flex h-28 w-28 select-none items-center justify-center gap-2.5 overflow-hidden rounded-2xl border-4 border-zinc-800 bg-zinc-800 shadow-lg"
+      class="relative flex h-28 w-28 items-center justify-center gap-2.5 overflow-hidden rounded-2xl border-4 border-zinc-800 bg-zinc-800 shadow-lg select-none"
     >
       {#if !guildIconURL}
         <span class="font-display text-2xl">{acronym(recording.guild.name)}</span>
@@ -120,7 +120,7 @@
     </div>
     <div class="inline-flex shrink grow basis-0 flex-col items-center justify-center gap-1.5 sm:items-start">
       <div class="flex flex-col items-center justify-center sm:items-start">
-        <div class="text-center font-display text-xl font-semibold text-zinc-100 sm:text-left sm:text-2xl">{recording.guild.name}</div>
+        <div class="font-display text-center text-xl font-semibold text-zinc-100 sm:text-left sm:text-2xl">{recording.guild.name}</div>
         <div
           class="inline-flex w-full flex-wrap items-center justify-center gap-1 text-base font-medium sm:items-start sm:justify-start sm:gap-2 sm:text-xl"
         >
@@ -151,7 +151,7 @@
     <div class="flex w-full flex-col gap-2 px-6 py-4 sm:flex-row sm:gap-4">
       <div class="inline-flex flex-1 items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-center">
         <div class="font-display text-base font-semibold text-neutral-300 sm:text-xl">{$t('recording.recording_id')}</div>
-        <code class="select-all text-sm font-normal sm:text-base">{recording.id}</code>
+        <code class="text-sm font-normal select-all sm:text-base">{recording.id}</code>
       </div>
       <div class="inline-flex flex-1 items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-center">
         <div class={clsx('font-display text-base font-semibold sm:text-xl', expiry < EXPIRY_WARN_AT ? 'text-red-400' : 'text-neutral-300')}>
@@ -172,8 +172,8 @@
     </div>
   </div>
   {#if users.length !== 0}
-    <div class="inline-flex w-full flex-col items-center justify-center gap-2 px-6 pb-4 pt-1 sm:items-start sm:pt-4">
-      <div class="flex w-full justify-between gap-2 text-center font-display text-base font-semibold text-neutral-300 sm:text-xl">
+    <div class="inline-flex w-full flex-col items-center justify-center gap-2 px-6 pt-1 pb-4 sm:items-start sm:pt-4">
+      <div class="font-display flex w-full justify-between gap-2 text-center text-base font-semibold text-neutral-300 sm:text-xl">
         <span>
           {$t('recording.users_recorded', { values: { count: users.length } })}
         </span>
@@ -192,7 +192,7 @@
   <Portal target="body">
     <div
       transition:fade={{ duration: 100 }}
-      class="fixed bottom-0 left-0 right-0 top-0 z-30 flex select-none items-end justify-center bg-black/40 backdrop-blur-xs md:items-center md:px-8"
+      class="fixed top-0 right-0 bottom-0 left-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-xs select-none md:items-center md:px-8"
       aria-hidden="true"
       onclick={onModalClick}
     >
@@ -200,7 +200,7 @@
         transition:fly={{ duration: 250, y: 32 }}
         class="relative inline-flex max-h-[calc(100svh-6rem)] w-5xl flex-col items-start justify-start overflow-hidden rounded-t-lg bg-zinc-900 text-neutral-300 shadow-lg ring-2 ring-red-950/25 md:rounded-b-lg"
       >
-        <div class="absolute left-0 right-0 top-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-red-600 to-transparent opacity-25"></div>
+        <div class="absolute top-0 right-0 left-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-red-600 to-transparent opacity-25"></div>
         <DeleteModal onsetclosable={(v) => (allowModalClosing = v)} onclose={() => (showDeleteModal = false)} bind:deletekey={deleteKey} />
       </div>
     </div>

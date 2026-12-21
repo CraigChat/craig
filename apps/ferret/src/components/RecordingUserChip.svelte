@@ -43,6 +43,6 @@
     </div>
   </div>
   {#if user.bot}
-    <div class="rounded bg-discord px-1 text-xs font-semibold uppercase text-white">{$t('common.app')}</div>
+    <div class="bg-discord rounded px-1 text-xs font-semibold text-white uppercase">{$t('common.app')}</div>
   {/if}
 </div>

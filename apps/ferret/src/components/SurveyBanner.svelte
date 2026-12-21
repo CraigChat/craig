@@ -23,7 +23,7 @@
 
 {#if show}
   <div
-    class="z-[1] inline-flex flex-col items-center gap-2 rounded-2xl bg-linear-to-t from-zinc-900 to-teal-950 px-4 py-2 shadow-section ring-2 ring-teal-600 sm:flex-row sm:justify-between"
+    class="shadow-section z-[1] inline-flex flex-col items-center gap-2 rounded-2xl bg-linear-to-t from-zinc-900 to-teal-950 px-4 py-2 ring-2 ring-teal-600 sm:flex-row sm:justify-between"
   >
     <div class="text-center text-sm text-neutral-200 sm:text-left sm:text-base">
       {$t('survey.text')}
@@ -32,7 +32,7 @@
       <a
         href={URL}
         target="_blank"
-        class="flex items-center gap-1 whitespace-nowrap rounded-md bg-teal-600 px-2 py-1 transition-all hover:bg-teal-700 active:opacity-75"
+        class="flex items-center gap-1 rounded-md bg-teal-600 px-2 py-1 whitespace-nowrap transition-all hover:bg-teal-700 active:opacity-75"
         onclick={surveyAck}
       >
         <span>{$t('survey.cta')}</span>

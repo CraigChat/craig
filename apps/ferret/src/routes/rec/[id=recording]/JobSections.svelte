@@ -134,7 +134,7 @@
     sseClient.connect(recordingApiUrl(recording.id, '/sse', { key }));
   }
 
-  function onStreamJob(newJob: MinimalJobInfo) {
+  function onStreamJob({ data: newJob }: { data: MinimalJobInfo }) {
     lastJobUpdate = null;
     job = newJob;
     lastFetch = Date.now();
@@ -203,10 +203,10 @@
     iconElem = document.querySelector('link[rel="icon"]') as HTMLLinkElement;
 
     sseClient.on('opened', () => console.log('sse opened'));
-    sseClient.on('retry', ({ attempts }) => console.log('sse retry', { attempts }));
+    sseClient.on('retry', ({ data: { attempts } }) => console.log('sse retry', { attempts }));
     sseClient.on('closed', () => console.log('sse closed'));
 
-    sseClient.on('init', (info) => {
+    sseClient.on('init', ({ data: info }) => {
       console.log('sse init', info);
       if (info.streaming === false) {
         job = info.job;
@@ -218,13 +218,13 @@
       }
     });
     sseClient.on('ping', () => console.log('sse recieved ping'));
-    sseClient.on('update', (update) => {
+    sseClient.on('update', ({ data: update }) => {
       if (update.job && !update.update) {
         lastJobUpdate = null;
         job = update.job;
       } else if (update.update) lastJobUpdate = update.update;
     });
-    sseClient.on('end', (info) => {
+    sseClient.on('end', ({ data: info }) => {
       console.log('sse ended', info, status);
       if (info?.error === 'TOO_MANY_CONNECTIONS') {
         toast.error($t('job.too_many_connections'));
@@ -274,7 +274,7 @@
 {/if}
 
 {#if !streamed && status === 'complete'}
-  <div class="z-1 inline-flex flex-col items-start justify-start gap-3 rounded-2xl border border-neutral-600 bg-zinc-900 p-6 shadow-section">
+  <div class="shadow-section z-1 inline-flex flex-col items-start justify-start gap-3 rounded-2xl border border-neutral-600 bg-zinc-900 p-6">
     <h2 class="font-display text-xl font-bold text-neutral-100 sm:text-2xl">{$t('job.previous_download')}</h2>
     <div class="flex flex-col items-start justify-start">
       <div class="text-sm font-semibold text-neutral-400 sm:text-base">{jobName}</div>
@@ -437,7 +437,7 @@
           {#if !track.ignored && (expanded || (track.state && track.state.progress !== 100))}
             <div class="flex flex-col items-center justify-center gap-2 self-stretch">
               <div class="inline-flex items-center justify-start gap-2 self-stretch text-neutral-400">
-                <span class="h-5 select-none rounded-xl bg-black/20 px-1.5 py-0.5 text-xs text-neutral-300">{track.track}</span>
+                <span class="h-5 rounded-xl bg-black/20 px-1.5 py-0.5 text-xs text-neutral-300 select-none">{track.track}</span>
                 <RecordingUserChip user={users[track.i]} />
               </div>
               <div
@@ -455,10 +455,10 @@
                   ></div>
                 {/if}
                 {#if track.state?.processing}
-                  <div class="striped absolute bottom-0 left-0 right-0 top-0"></div>
+                  <div class="striped absolute top-0 right-0 bottom-0 left-0"></div>
                 {/if}
               </div>
-              <div class="inline-flex select-none items-center justify-between gap-3 self-stretch text-sm sm:text-base">
+              <div class="inline-flex items-center justify-between gap-3 self-stretch text-sm select-none sm:text-base">
                 <span class="text-neutral-100">
                   {#if !track.state}
                     {$t('job.track_state.waiting')}
@@ -488,7 +488,7 @@
             style:width={`${jobState.progress}%`}
           ></div>
         </div>
-        <div class="inline-flex select-none items-center justify-between gap-3 self-stretch text-sm sm:text-base">
+        <div class="inline-flex items-center justify-between gap-3 self-stretch text-sm select-none sm:text-base">
           <span class="text-neutral-100">
             {#if jobState.progress === 100}
               {$t('job.track_state.done')}

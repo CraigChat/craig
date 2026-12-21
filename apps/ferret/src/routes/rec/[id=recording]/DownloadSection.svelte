@@ -72,12 +72,12 @@
     </div>
   </div>
 {:else if !$jobOpen}
-  <div class="z-[1] inline-flex flex-col justify-start rounded-2xl bg-zinc-900 shadow-section">
-    <div class="self-stretch px-6 pb-3 pt-6">
+  <div class="shadow-section z-[1] inline-flex flex-col justify-start rounded-2xl bg-zinc-900">
+    <div class="self-stretch px-6 pt-6 pb-3">
       <h2 class="font-display text-xl font-bold text-neutral-100 sm:text-2xl">{$t('download.sections.downloads')}</h2>
-      <button class="text-sm font-medium transition-colors hover:text-neutral-200" onclick={() => (showWDIU = true)}
-        >{$t('download.wdiu.name')}</button
-      >
+      <button class="text-sm font-medium transition-colors hover:text-neutral-200" onclick={() => (showWDIU = true)}>
+        {$t('download.wdiu.name')}
+      </button>
     </div>
     {#if live}
       <div class="mx-6 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-200">
@@ -107,7 +107,7 @@
             <div class="text-base font-medium text-neutral-400">
               {convertT(section.title, $t)}
               {#if section.beta}
-                <span class="rounded-full bg-purple-400 px-2 py-1 text-xs font-bold uppercase text-black">{$t('common.beta')}</span>
+                <span class="rounded-full bg-purple-400 px-2 py-1 text-xs font-bold text-black uppercase">{$t('common.beta')}</span>
               {/if}
             </div>
             <div class="inline-flex flex-wrap items-start justify-start gap-3 self-stretch">
@@ -193,7 +193,7 @@
   <Portal target="body">
     <div
       transition:fade={{ duration: 100 }}
-      class="fixed bottom-0 left-0 right-0 top-0 z-30 flex select-none items-end justify-center bg-black/40 backdrop-blur-xs md:items-center md:px-8"
+      class="fixed top-0 right-0 bottom-0 left-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-xs select-none md:items-center md:px-8"
       aria-hidden="true"
       onclick={onModalClick}
     >
@@ -211,7 +211,7 @@
   <Portal target="body">
     <div
       transition:fade={{ duration: 100 }}
-      class="fixed bottom-0 left-0 right-0 top-0 z-30 flex select-none items-end justify-center bg-black/40 backdrop-blur-xs md:items-center md:px-8"
+      class="fixed top-0 right-0 bottom-0 left-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-xs select-none md:items-center md:px-8"
       aria-hidden="true"
       onclick={onModalClick}
     >
@@ -220,7 +220,7 @@
         class={`relative inline-flex max-h-[calc(100svh-6rem)] w-5xl flex-col items-start justify-start overflow-hidden rounded-t-lg bg-zinc-900 text-neutral-300 shadow-lg ring-2 ${!focusedButton.ennuizel ? 'ring-black/50' : 'ring-red-950/25'} md:rounded-b-lg`}
       >
         {#if !!focusedButton.ennuizel}
-          <div class="absolute left-0 right-0 top-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-red-600 to-transparent opacity-25"></div>
+          <div class="absolute top-0 right-0 left-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-red-600 to-transparent opacity-25"></div>
         {/if}
         <DownloadModal {emitter} button={focusedButton} onclose={() => (focusedButton = null)} />
       </div>
@@ -232,7 +232,7 @@
   <Portal target="body">
     <div
       transition:fade={{ duration: 100 }}
-      class="fixed bottom-0 left-0 right-0 top-0 z-30 flex select-none items-end justify-center bg-black/40 backdrop-blur-xs md:items-center md:px-8"
+      class="fixed top-0 right-0 bottom-0 left-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-xs select-none md:items-center md:px-8"
       aria-hidden="true"
       onclick={onModalClick}
     >
@@ -240,7 +240,7 @@
         transition:fly={{ duration: 250, y: 32 }}
         class="relative inline-flex max-h-[calc(100svh-6rem)] w-5xl flex-col items-start justify-start overflow-hidden rounded-t-lg bg-zinc-900 text-neutral-300 shadow-lg ring-2 ring-purple-950/25 md:rounded-b-lg"
       >
-        <div class="absolute left-0 right-0 top-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-purple-600 to-transparent opacity-25"></div>
+        <div class="absolute top-0 right-0 left-0 z-0 h-40 max-h-[75%] bg-linear-to-b from-purple-600 to-transparent opacity-25"></div>
         <MinizelModal
           format={minizelModal.format}
           mix={minizelModal.mix}

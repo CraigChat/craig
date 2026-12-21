@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import type { StreamType } from '@craig/types/recording';
 import { source, stripIndent } from 'common-tags';
 import { createWriteStream, WriteStream } from 'fs';
-import he from 'he';
+import * as he from 'he';
 import zip from 'just-zip-it';
 
 import { fileNameFromUser, FormatToCommand, getEncodeOptions, runParallelFunction } from '../../util/index.js';

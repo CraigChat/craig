@@ -26,8 +26,8 @@ import { stopProcesses } from '../util/subprocess.js';
 import { Job } from './job.js';
 
 export default class JobManager {
-  cron = new CronJob(KITCHEN_CRON_TIME, this.cleanCron.bind(this), null, false);
-  saveCron = SAVE_JOBS ? new CronJob(KITCHEN_SAVE_CRON_TIME, this.saveCronTick.bind(this), null, false) : undefined;
+  cron = CronJob.from({ cronTime: KITCHEN_CRON_TIME, onTick: this.cleanCron.bind(this), start: false });
+  saveCron = SAVE_JOBS ? CronJob.from({ cronTime: KITCHEN_SAVE_CRON_TIME, onTick: this.saveCronTick.bind(this), start: false }) : undefined;
   jobs = new Map<string, Job>();
   allowNewJobs = false;
   queueInterval?: NodeJS.Timeout;
