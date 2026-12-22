@@ -1,28 +1,30 @@
 import { getGuildAccessRoles } from '@craig/db';
-import { CommandContext, CommandOptionType, SlashCreator } from 'slash-create';
+import { CommandOptionType, defineOptions, SlashCreator } from 'slash-create';
 
 import { processCooldown } from '../redis.js';
 import GeneralCommand from '../slashCommand.js';
 import { checkBan, checkRecordingPermission, cutoffText } from '../util.js';
 
-export default class Note extends GeneralCommand {
+const options = defineOptions([
+  {
+    type: CommandOptionType.STRING,
+    name: 'message',
+    description: 'The note to create.',
+    required: true
+  }
+]);
+
+export default class Note extends GeneralCommand<typeof options> {
   constructor(creator: SlashCreator) {
     super(creator, {
       name: 'note',
       description: 'Note something within the ongoing recording.',
       dmPermission: false,
-      options: [
-        {
-          type: CommandOptionType.STRING,
-          name: 'message',
-          description: 'The note to create.',
-          required: true
-        }
-      ]
+      options
     });
   }
 
-  async run(ctx: CommandContext) {
+  async run(ctx: this['$context']) {
     const [t] = this.createT(ctx);
     if (!ctx.guildID) return t('responses.guild_only');
 

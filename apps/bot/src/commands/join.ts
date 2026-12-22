@@ -1,6 +1,15 @@
 import { getGuildAccessRoles, getGuildBlessing } from '@craig/db';
 import type Dysnomia from '@projectdysnomia/dysnomia';
-import { ButtonStyle, CommandContext, CommandOptionType, ComponentType, EditMessageOptions, MessageFlags, SlashCreator } from 'slash-create';
+import {
+  ButtonStyle,
+  CommandContext,
+  CommandOptionType,
+  ComponentType,
+  defineOptions,
+  EditMessageOptions,
+  MessageFlags,
+  SlashCreator
+} from 'slash-create';
 
 import type { TFunction } from '../i18n.js';
 import Recording, { RecordingState } from '../modules/recorder/recording.js';
@@ -18,20 +27,22 @@ import {
   stripIndentsAndLines
 } from '../util.js';
 
-export default class Join extends GeneralCommand {
+const options = defineOptions([
+  {
+    type: CommandOptionType.CHANNEL,
+    name: 'channel',
+    description: 'The voice channel to record in.',
+    channel_types: [2, 13]
+  }
+]);
+
+export default class Join extends GeneralCommand<typeof options> {
   constructor(creator: SlashCreator) {
     super(creator, {
       name: 'join',
       description: 'Start recording in a voice channel.',
       dmPermission: false,
-      options: [
-        {
-          type: CommandOptionType.CHANNEL,
-          name: 'channel',
-          description: 'The voice channel to record in.',
-          channel_types: [2, 13]
-        }
-      ]
+      options
     });
   }
 
@@ -74,7 +85,7 @@ export default class Join extends GeneralCommand {
       .catch(() => {});
   }
 
-  async run(ctx: CommandContext) {
+  async run(ctx: this['$context']) {
     const [t, locale] = this.createT(ctx);
     if (!ctx.guildID) return t('responses.guild_only');
     const guild = this.client.bot.guilds.get(ctx.guildID);
@@ -202,9 +213,9 @@ export default class Join extends GeneralCommand {
     }
   }
 
-  async startRecording(ctx: CommandContext, guild: Dysnomia.Guild, member: Dysnomia.Member, t: TFunction, locale: string) {
+  async startRecording(ctx: this['$context'], guild: Dysnomia.Guild, member: Dysnomia.Member, t: TFunction, locale: string) {
     // Check channel
-    let channel = guild.channels.get(ctx.options.channel);
+    let channel = ctx.options.channel ? guild.channels.get(ctx.options.channel) : undefined;
     if (!channel && member?.voiceState?.channelID) channel = guild.channels.get(member.voiceState.channelID);
     else if (!channel)
       return {
