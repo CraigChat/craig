@@ -8,9 +8,9 @@ import { access, writeFile } from 'fs/promises';
 import {
   AudioPlayer,
   type VoiceConnection,
-  VoiceConnectionDestroyedReason,
-  type VoiceConnectionDestroyedState,
   type VoiceConnectionDisconnectedState,
+  type VoiceConnectionReconnectingState,
+  VoiceDisconnectReason,
   type VoiceSession
 } from 'mediaweasel';
 import { customAlphabet, nanoid } from 'nanoid';
@@ -19,7 +19,16 @@ import { ButtonStyle, ComponentType, EditMessageOptions, MessageFlags, Separator
 
 import type { CraigBot } from '../../bot.js';
 import type { TFunction } from '../../i18n.js';
-import { getCraigStatus, getSelfMember, ParsedRewards, wait, whenReady } from '../../util.js';
+import {
+  getCraigStatus,
+  getSelfMember,
+  ParsedRewards,
+  VOICE_NON_RECOVERABLE_CLOSE_CODES,
+  VOICE_OP_MEDIA_SINK_WANTS,
+  VOICE_OP_VOICE_BACKEND_VERSION,
+  wait,
+  whenReady
+} from '../../util.js';
 import type RecorderModule from './index.js';
 import { WebappClient } from './webapp.js';
 import RecordingWriter from './writer.js';
@@ -36,8 +45,6 @@ const MAX_ACTIVITY_LOGS = 10;
 const MAX_LATENCY_WARNING = 500;
 const opusSilenceFrame = Buffer.from([0xf8, 0xff, 0xfe]);
 const ENCRYPTION_RECOVERY_STOP_THRESHOLD = 5;
-const VOICE_OP_MEDIA_SINK_WANTS = 15;
-const VOICE_OP_VOICE_BACKEND_VERSION = 16;
 
 // Only pass through Node-style error codes (e.g. ENOTFOUND), HTTP statuses and WebSocket close codes to keep metric label cardinality bounded
 function getErrorCode(err: unknown) {
@@ -477,8 +484,8 @@ export default class Recording {
     const connection = this.recorder.client.joinVoice(this.channel);
     connection.on('ready', this.onConnectionReady.bind(this));
     connection.on('connect', this.onConnectionConnect.bind(this));
-    connection.on('disconnect', this.onConnectionDisconnect.bind(this));
-    connection.on('destroyed', this.onConnectionDestroyed.bind(this));
+    connection.on('reconnecting', this.onConnectionReconnecting.bind(this));
+    connection.on('disconnected', this.onConnectionDisconnected.bind(this));
     connection.on('pong', this.onConnectionPong.bind(this));
     connection.on('userDisconnect', this.onUserDisconnect.bind(this));
     connection.on('speakingStart', this.onSpeakingStart.bind(this));
@@ -532,14 +539,14 @@ export default class Recording {
         this.pushToActivity(this.t('recording.panel.undeafened'));
       }
       this.logWrite(`${new Date().toISOString()}: Bot's voice state updated ${JSON.stringify(member.voiceState)} -> ${JSON.stringify(oldState)}\n`);
-
-      // Catch moves that don't open a new voice WebSocket
-      const channelID = member.voiceState.channelID;
-      if (this.active && channelID && channelID !== this.channel.id) {
-        this.stateDescription = `⚠️ ${this.t('recording.moved')}`;
-        await this.stop();
-      }
     }
+  }
+
+  async onVoiceChannelSwitch(member: Dysnomia.Member, newChannel: Dysnomia.AnyVoiceChannel) {
+    if (!this.active || member.id !== this.recorder.client.bot.user.id || newChannel.id === this.channel.id) return;
+    this.writeToLog(`Moved to channel ${newChannel.id}`, 'connection');
+    this.stateDescription = `⚠️ ${this.t('recording.moved')}`;
+    await this.stop();
   }
 
   async onConnectionConnect() {
@@ -631,11 +638,17 @@ export default class Recording {
     }
   }
 
-  // mediaweasel resumes or rejoins by itself, then emits `ready` or `destroyed`
-  async onConnectionDisconnect({ closeCode, closeReason }: VoiceConnectionDisconnectedState) {
+  async onConnectionReconnecting({ closeCode, closeReason, attempt }: VoiceConnectionReconnectingState) {
     if (!this.active) return;
-    this.writeToLog(`Got disconnected (${closeCode}): ${closeReason}`);
-    this.recorder.logger.debug(`Recording ${this.id} disconnected (${closeCode}): ${closeReason}`);
+    const close = closeCode !== undefined ? ` (${closeCode}): ${closeReason}` : '';
+    this.writeToLog(`Reconnecting${close}, attempt ${attempt}`, 'connection');
+    this.recorder.logger.debug(`Recording ${this.id} reconnecting${close}, attempt ${attempt}`);
+
+    if (this.state === RecordingState.RECONNECTING) return;
+    this.state = RecordingState.RECONNECTING;
+
+    if (closeCode === undefined || VOICE_NON_RECOVERABLE_CLOSE_CODES.has(closeCode)) return;
+
     this.recorder.traceVoiceError({
       connection: this.connection,
       code: closeCode,
@@ -643,29 +656,39 @@ export default class Recording {
       rtcWorkerVersion: this.rtcWorkerVersion
     });
     this.recorder.metrics.onRecordingError('disconnect', String(closeCode));
-    this.state = RecordingState.RECONNECTING;
     if (closeCode === 4006) this.pushToActivity(this.t('recording.panel.discord_requested_reconnect'));
     else this.pushToActivity(this.t('recording.panel.disconnected_from_error'));
   }
 
-  async onConnectionDestroyed(state: VoiceConnectionDestroyedState, err?: Error) {
+  async onConnectionDisconnected(state: VoiceConnectionDisconnectedState) {
     if (!this.active) return;
-    this.writeToLog(`Voice connection destroyed (${state.reason}): ${err}`, 'connection');
-    this.recorder.logger.debug(`Recording ${this.id} voice connection destroyed (${state.reason})`, err);
+    const close = state.closeCode !== undefined ? ` (${state.closeCode}): ${state.closeReason}` : '';
+    this.writeToLog(`Voice connection disconnected (${state.reason})${close}${state.error ? `: ${state.error}` : ''}`, 'connection');
+    this.recorder.logger.debug(`Recording ${this.id} voice connection disconnected (${state.reason})${close}`, state.error);
 
-    // Kicked, channel deleted, or moved without a new voice server
-    if (state.reason === VoiceConnectionDestroyedReason.WebSocketClose) this.pushToActivity(this.t('recording.panel.vc_closed'), false);
+    if (
+      state.reason === VoiceDisconnectReason.Kicked ||
+      state.reason === VoiceDisconnectReason.ChannelDeleted ||
+      state.reason === VoiceDisconnectReason.Manual
+    )
+      this.pushToActivity(this.t('recording.panel.vc_closed'), false);
     else {
+      this.recorder.traceVoiceError({
+        connection: this.connection,
+        code: state.closeCode,
+        voiceVersion: this.voiceVersion,
+        rtcWorkerVersion: this.rtcWorkerVersion
+      });
       this.pushToActivity(this.t('recording.panel.reconnect_fail'), false);
-      this.recorder.metrics.onRecordingError('reconnect_failed');
+      this.recorder.metrics.onRecordingError('reconnect_failed', state.reason);
       this.sendWarning(this.t('recording.failed_to_reconnect'), false);
-      this.recorder.logger.warn(`Recording ${this.id} could not properly reconnect`);
+      this.recorder.logger.warn(`Recording ${this.id} could not properly reconnect (${state.reason})`);
     }
 
     try {
       await this.stop();
     } catch (e) {
-      this.recorder.logger.debug(`Recording ${this.id} failed to stop after its voice connection was destroyed`, e);
+      this.recorder.logger.debug(`Recording ${this.id} failed to stop after its voice connection disconnected`, e);
     }
   }
 

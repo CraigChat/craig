@@ -1,7 +1,7 @@
 import { db, getGuildBlessing, getRewardTier } from '@craig/db';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { stripIndentTransformer, TemplateTag } from 'common-tags';
-import type { VoiceConnection, VoiceConnectionDestroyedState } from 'mediaweasel';
+import type { VoiceConnection, VoiceConnectionDisconnectedState } from 'mediaweasel';
 import {
   AnyComponent,
   ButtonStyle,
@@ -25,19 +25,41 @@ export const version = packageJson.version;
 
 export const userAgent = `CraigBot (https://craig.chat ${version}) Node.js/${process.version}`;
 
-// Rejects once mediaweasel has given up on its own rejoin attempts
+export const VOICE_OP_MEDIA_SINK_WANTS = 15;
+export const VOICE_OP_VOICE_BACKEND_VERSION = 16;
+export const VOICE_NON_RECOVERABLE_CLOSE_CODES = new Set([4014, 4021, 4022]);
+
+export function voiceDisconnectError(state: VoiceConnectionDisconnectedState) {
+  if (state.error) return state.error;
+  const close = state.closeCode !== undefined ? ` (${state.closeCode}): ${state.closeReason}` : '';
+  return new Error(`Voice connection disconnected: ${state.reason}${close}`);
+}
+
+// Rejects once mediaweasel is disconnected or the connection is destroyed
 export function whenReady(connection: VoiceConnection) {
-  if (connection.state.status === 'ready') return Promise.resolve(connection);
+  const { state } = connection;
+  if (state.status === 'ready') return Promise.resolve(connection);
+  if (state.status === 'disconnected') return Promise.reject(voiceDisconnectError(state));
+  if (state.status === 'destroyed') return Promise.reject(new Error('Voice connection destroyed'));
   return new Promise<VoiceConnection>((resolve, reject) => {
-    const onReady = () => {
+    const cleanup = () => {
+      connection.off('ready', onReady);
+      connection.off('disconnected', onDisconnected);
       connection.off('destroyed', onDestroyed);
+    };
+    const onReady = () => {
+      cleanup();
       resolve(connection);
     };
-    const onDestroyed = (state: VoiceConnectionDestroyedState, error?: Error) => {
-      connection.off('ready', onReady);
-      reject(error ?? new Error(`Voice connection destroyed (${state.reason})`));
+    const onDisconnected = (state: VoiceConnectionDisconnectedState) => {
+      cleanup();
+      reject(voiceDisconnectError(state));
     };
-    connection.once('ready', onReady).once('destroyed', onDestroyed);
+    const onDestroyed = () => {
+      cleanup();
+      reject(new Error('Voice connection destroyed'));
+    };
+    connection.on('ready', onReady).on('disconnected', onDisconnected).on('destroyed', onDestroyed);
   });
 }
 

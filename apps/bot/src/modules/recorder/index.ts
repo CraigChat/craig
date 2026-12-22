@@ -36,6 +36,7 @@ export default class RecorderModule extends BotModule {
   cron: CronJob;
   private readonly handleReady = this.onReady.bind(this);
   private readonly handleVoiceStateUpdate = this.onVoiceStateUpdate.bind(this);
+  private readonly handleVoiceChannelSwitch = this.onVoiceChannelSwitch.bind(this);
   private readonly handleGuildLeave = this.onGuildLeave.bind(this);
   private readonly handleGuildUnavailable = this.onGuildUnavailable.bind(this);
   private readonly handleVoiceChannelEffect = this.onVoiceChannelEffect.bind(this);
@@ -70,6 +71,7 @@ export default class RecorderModule extends BotModule {
   async load() {
     this.client.bot.on('ready', this.handleReady);
     this.client.bot.on('voiceStateUpdate', this.handleVoiceStateUpdate);
+    this.client.bot.on('voiceChannelSwitch', this.handleVoiceChannelSwitch);
     this.client.bot.on('guildDelete', this.handleGuildLeave);
     this.client.bot.on('guildUnavailable', this.handleGuildUnavailable);
     this.client.bot.on('voiceChannelEffectSend', this.handleVoiceChannelEffect);
@@ -91,6 +93,7 @@ export default class RecorderModule extends BotModule {
   unload() {
     this.client.bot.removeListener('ready', this.handleReady);
     this.client.bot.removeListener('voiceStateUpdate', this.handleVoiceStateUpdate);
+    this.client.bot.removeListener('voiceChannelSwitch', this.handleVoiceChannelSwitch);
     this.client.bot.removeListener('guildDelete', this.handleGuildLeave);
     this.client.bot.removeListener('guildUnavailable', this.handleGuildUnavailable);
     this.client.bot.removeListener('voiceChannelEffectSend', this.handleVoiceChannelEffect);
@@ -384,6 +387,10 @@ export default class RecorderModule extends BotModule {
     if (!recording) return;
 
     recording.onVoiceStateUpdate(member, oldState);
+  }
+
+  onVoiceChannelSwitch(member: Dysnomia.Member, newChannel: Dysnomia.AnyVoiceChannel) {
+    this.recordings.get(member.guild.id)?.onVoiceChannelSwitch(member, newChannel);
   }
 
   async onGuildLeave(guild: Dysnomia.PossiblyUncachedGuild) {

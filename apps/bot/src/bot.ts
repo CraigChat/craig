@@ -54,7 +54,7 @@ export class CraigBot {
 
   _shard?: Dysnomia.Shard;
   private readonly loggers = new Map<string, Logger>();
-  readonly #voiceAdapters = new Map<string, DiscordGatewayAdapterLibraryMethods>();
+  readonly #voiceAdapters = new Map<number, Map<string, DiscordGatewayAdapterLibraryMethods>>();
 
   constructor(config: CraigBotConfig) {
     this.config = config;
@@ -71,7 +71,7 @@ export class CraigBot {
       defaultImageFormat: 'png',
       defaultImageSize: 256,
       messageLimit: 0,
-      gateway: config.gateway
+      gateway: { ...config.gateway, seedVoiceConnections: false }
     });
     this.cache = new CacheModule(this);
     this.entitlements = new EntitlementsModule(this);
@@ -82,6 +82,7 @@ export class CraigBot {
     this.slash = new SlashModule(this);
     this.upload = new UploadModule(this);
     this.logDysnomiaEvents();
+    this.#disableDysnomiaVoice();
     this.bot.on('rawWS', this.#forwardVoicePacket);
   }
 
@@ -118,16 +119,16 @@ export class CraigBot {
 
   joinVoice(channel: Dysnomia.StageChannel | Dysnomia.VoiceChannel) {
     const guildId = channel.guild.id;
-    this.voice.get(guildId)?.disconnect();
+    this.voice.get(guildId)?.destroy();
     return this.voice.joinChannel({
-      adapterCreator: this.#voiceAdapter,
+      adapterCreator: this.#voiceAdapter(channel.guild.shard, guildId),
       channelId: channel.id,
       guildId
     });
   }
 
   leaveVoice(guildId: string, connection?: VoiceConnection | null) {
-    if (connection && connection.state.status !== 'destroyed') return connection.disconnect();
+    if (connection && connection.state.status !== 'destroyed') return connection.destroy();
     if (this.voice.get(guildId)) return;
     // Clear leftover voice state, e.g. after a restart
     this.#guildShard(guildId)?.sendWS(Constants.GatewayOPCodes.VOICE_STATE_UPDATE, {
@@ -139,32 +140,47 @@ export class CraigBot {
   }
 
   #guildShard(guildId: string) {
-    const shards = this.bot.shards as Dysnomia.ShardManager & { resolveFromGuild(guildId: string): number };
-    return shards.get(this.bot.guildShardMap[guildId] ?? shards.resolveFromGuild(guildId));
+    return this.bot.guilds.get(guildId)?.shard;
   }
 
-  #voiceAdapter: DiscordGatewayAdapterCreator = (methods) => ({
-    destroy: () => {
-      for (const [guildId, guildMethods] of this.#voiceAdapters) if (guildMethods === methods) this.#voiceAdapters.delete(guildId);
-    },
-    sendPayload: (payload) => {
-      const shard = this.#guildShard(payload.d.guild_id);
-      if (!shard) return false;
-      this.#voiceAdapters.set(payload.d.guild_id, methods);
-      shard.sendWS(payload.op, payload.d as unknown as Record<string, unknown>);
-      return true;
-    }
-  });
+  #voiceAdapter(shard: Dysnomia.Shard, guildId: string): DiscordGatewayAdapterCreator {
+    let adapters = this.#voiceAdapters.get(shard.id);
+    if (!adapters) this.#voiceAdapters.set(shard.id, (adapters = new Map()));
+    const shardAdapters = adapters;
 
-  // Dysnomia ignores these as long as its own voiceConnections stays empty
-  #forwardVoicePacket = (packet: Dysnomia.RawPacket) => {
+    return (methods) => {
+      shardAdapters.set(guildId, methods);
+      return {
+        destroy: () => {
+          if (shardAdapters.get(guildId) === methods) shardAdapters.delete(guildId);
+        },
+        sendPayload: (payload) => {
+          shard.sendWS(payload.op, payload.d as unknown as Record<string, unknown>);
+          return true;
+        }
+      };
+    };
+  }
+
+  #disableDysnomiaVoice() {
+    const error = () => new Error('Dysnomia voice is disabled!');
+    this.bot.joinVoiceChannel = () => Promise.reject(error());
+    this.bot.closeVoiceConnection = () => {
+      throw error();
+    };
+    this.bot.voiceConnections.join = () => Promise.reject(error());
+    this.bot.voiceConnections.voiceServerUpdate = () => {};
+  }
+
+  #forwardVoicePacket = (packet: Dysnomia.RawPacket, shardId: number) => {
+    const adapters = this.#voiceAdapters.get(shardId);
+    if (!adapters) return;
     if (packet.t === 'VOICE_SERVER_UPDATE') {
       const data = packet.d as GatewayVoiceServerUpdateDispatchData;
-      // Copied since Dysnomia attaches the shard to this object after emitting
-      this.#voiceAdapters.get(data.guild_id)?.onVoiceServerUpdate({ ...data });
+      adapters.get(data.guild_id)?.onVoiceServerUpdate({ ...data });
     } else if (packet.t === 'VOICE_STATE_UPDATE') {
       const data = packet.d as GatewayVoiceStateUpdateDispatchData;
-      if (data.guild_id && data.user_id === this.bot.user.id) this.#voiceAdapters.get(data.guild_id)?.onVoiceStateUpdate({ ...data });
+      if (data.guild_id && data.user_id === this.bot.user.id) adapters.get(data.guild_id)?.onVoiceStateUpdate({ ...data });
     }
   };
 

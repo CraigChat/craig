@@ -4,11 +4,11 @@ import path from 'node:path';
 import DiscordJsOpus from '@discordjs/opus';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { stripIndents } from 'common-tags';
-import { AudioPlayer, type VoiceConnection, VoiceConnectionDestroyedReason, type VoiceConnectionDestroyedState } from 'mediaweasel';
+import { AudioPlayer, type VoiceConnection, type VoiceConnectionDisconnectedState } from 'mediaweasel';
 import { ButtonStyle, ComponentType, MessageFlags } from 'slash-create';
 
 import { TFunction } from '../../i18n.js';
-import { whenReady } from '../../util.js';
+import { VOICE_OP_VOICE_BACKEND_VERSION, whenReady } from '../../util.js';
 import type RecorderModule from './index.js';
 
 const PACKET_TIME = 960; // 20ms
@@ -137,12 +137,12 @@ export default class VoiceTest {
     this.player = new AudioPlayer(connection);
     connection.on('opus', (timestamp, _sequence, userID, data) => this.onData(data, userID, timestamp));
     connection.on('unknown', this.onConnectionUnknown.bind(this));
-    connection.on('destroyed', this.onConnectionDestroyed.bind(this));
 
     await whenReady(connection);
+    connection.on('disconnected', this.onConnectionDisconnected.bind(this));
 
     // Get voice & rtc worker versions
-    connection.sendPacket(16, {});
+    connection.sendPacket(VOICE_OP_VOICE_BACKEND_VERSION, {});
   }
 
   async playSound(filename: string): Promise<void> {
@@ -269,12 +269,12 @@ export default class VoiceTest {
     this.userPackets.get(userID)!.push(chunk);
   }
 
-  async onConnectionDestroyed(state: VoiceConnectionDestroyedState, err?: Error) {
+  async onConnectionDisconnected(state: VoiceConnectionDisconnectedState) {
     if (!this.active) return;
-    this.recorder.logger.debug(`Voice test ${this.guildId} disconnected (${state.reason})`, err);
+    this.recorder.logger.debug(`Voice test ${this.guildId} disconnected (${state.reason})`, state.error);
     this.recorder.traceVoiceError({
       connection: this.connection,
-      code: state.reason === VoiceConnectionDestroyedReason.WebSocketClose ? state.closeCode : undefined,
+      code: state.closeCode,
       voiceVersion: this.voiceVersion,
       rtcWorkerVersion: this.rtcWorkerVersion
     });

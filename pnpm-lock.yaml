@@ -236,8 +236,8 @@ importers:
         specifier: 'catalog:'
         version: 0.1.0
       '@projectdysnomia/dysnomia':
-        specifier: github:Snazzah/dysnomia#96155c75bb938ce84a209456d656aaa490287534
-        version: https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.2.2(bare-events@2.8.3))
+        specifier: github:projectdysnomia/dysnomia#f8b2264da3fb1bb9abbf0fff072b29ec972963da
+        version: https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.2.2(bare-events@2.8.3))
       '@sentry/node':
         specifier: ^11.28.0
         version: 11.28.0(rollup@4.63.1)
@@ -269,8 +269,8 @@ importers:
         specifier: 'catalog:'
         version: 6.2.0(supports-color@8.1.1)
       mediaweasel:
-        specifier: ^0.0.3
-        version: 0.0.3
+        specifier: ^0.0.4
+        version: 0.0.4
       nanoid:
         specifier: 'catalog:'
         version: 6.0.2
@@ -321,8 +321,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/logger
       '@projectdysnomia/dysnomia':
-        specifier: github:Snazzah/dysnomia#96155c75bb938ce84a209456d656aaa490287534
-        version: https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.1.0(bare-events@2.8.3))
+        specifier: github:projectdysnomia/dysnomia#f8b2264da3fb1bb9abbf0fff072b29ec972963da
+        version: https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.1.0(bare-events@2.8.3))
       common-tags:
         specifier: 'catalog:'
         version: 1.8.2
@@ -2202,8 +2202,8 @@ packages:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
 
-  '@projectdysnomia/dysnomia@https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534':
-    resolution: {gitHosted: true, integrity: sha512-MSrVfmzJi3fKCZAKiuhm6/sDduOKifzeQUpdT8hci85vQKKiuROTVKPxKNO7azX2TDVVFtqjjY+1M1iTtwIdOw==, tarball: https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534}
+  '@projectdysnomia/dysnomia@https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da':
+    resolution: {gitHosted: true, integrity: sha512-9XHFSDTbkRa5gA2IUyhQQCkfjbtruyF2RMs2aHLP4nqL35pnOUGzJoL+VrNSYMu76G/0YfgyFkoAP5ZlyvfTkg==, tarball: https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da}
     version: 0.3.0-dev
     engines: {node: '>=18.0.0'}
     peerDependencies:
@@ -4966,8 +4966,8 @@ packages:
   mediabunny@1.66.8:
     resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
 
-  mediaweasel@0.0.3:
-    resolution: {integrity: sha512-gevkRhQdGVPLLdxfUHdOU9ijqVXu/WCPH1lI+rUx4a1LJbK1RkDsce5HcZ0ngiaVLn+B2c3/iN+zxrEbAfUxHw==}
+  mediaweasel@0.0.4:
+    resolution: {integrity: sha512-MkW65OICAa+LWUDKAYXWGfh1YK0Qn2zjVnTpHXStHBP5E7WZYU7OHY8/evkZ3PQhb2Kf2Arv6GjQbiu32TG5IA==}
     engines: {node: '>=20.0.0'}
 
   memoizee@0.4.17:
@@ -7310,7 +7310,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react-dom'
 
-  '@projectdysnomia/dysnomia@https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.1.0(bare-events@2.8.3))':
+  '@projectdysnomia/dysnomia@https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.1.0(bare-events@2.8.3))':
     dependencies:
       ws: 8.23.3
     optionalDependencies:
@@ -7325,7 +7325,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@projectdysnomia/dysnomia@https://codeload.github.com/Snazzah/dysnomia/tar.gz/96155c75bb938ce84a209456d656aaa490287534(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.2.2(bare-events@2.8.3))':
+  '@projectdysnomia/dysnomia@https://codeload.github.com/projectdysnomia/dysnomia/tar.gz/f8b2264da3fb1bb9abbf0fff072b29ec972963da(@discordjs/opus@0.10.0(supports-color@8.1.1))(erlpack@0.1.4)(eventemitter3@5.0.1)(sodium-native@5.2.2(bare-events@2.8.3))':
     dependencies:
       ws: 8.23.3
     optionalDependencies:
@@ -9996,7 +9996,7 @@ snapshots:
       '@types/dom-mediacapture-transform': 0.1.11
       '@types/dom-webcodecs': 0.1.13
 
-  mediaweasel@0.0.3:
+  mediaweasel@0.0.4:
     dependencies:
       '@snazzah/davey': 0.2.1
       '@stablelib/xchacha20poly1305': 2.0.1
