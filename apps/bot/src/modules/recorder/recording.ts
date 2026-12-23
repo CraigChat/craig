@@ -15,7 +15,7 @@ import {
 } from 'mediaweasel';
 import { customAlphabet, nanoid } from 'nanoid';
 import path from 'path';
-import { ButtonStyle, ComponentType, EditMessageOptions, MessageFlags, SeparatorSpacingSize } from 'slash-create';
+import { ButtonStyle, ComponentType, EditMessageOptions, MenuActionItemStyle, MessageFlags, SeparatorSpacingSize } from 'slash-create';
 
 import type { CraigBot } from '../../bot.js';
 import type { TFunction } from '../../i18n.js';
@@ -41,7 +41,7 @@ const recIndicator = / *!?\[RECORDING\] */;
 export const NOTE_TRACK_NUMBER = 65536;
 const MAX_SOUNDBOARD_EVENTS = 10000;
 const USER_HARD_LIMIT = 10000;
-const MAX_ACTIVITY_LOGS = 10;
+const MAX_ACTIVITY_LOGS = 15;
 const MAX_LATENCY_WARNING = 500;
 const opusSilenceFrame = Buffer.from([0xf8, 0xff, 0xfe]);
 const ENCRYPTION_RECOVERY_STOP_THRESHOLD = 5;
@@ -1069,23 +1069,20 @@ export default class Recording {
                 .filter((v) => !!v)
                 .join('\n')
             },
-            ...(this.logs.length
-              ? [
-                  {
-                    type: ComponentType.SEPARATOR,
-                    divider: true,
-                    spacing: SeparatorSpacingSize.SMALL
-                  },
-                  {
-                    type: ComponentType.TEXT_DISPLAY,
-                    content: `### ${this.t('common.activity')}\n${this.logs.slice(-10).join('\n')}`
-                  }
-                ]
-              : []),
             {
-              type: ComponentType.SEPARATOR,
-              divider: true,
-              spacing: SeparatorSpacingSize.SMALL
+              type: ComponentType.COLLAPSIBLE,
+              items: [
+                {
+                  label: this.t('common.activity'),
+                  expanded: true,
+                  components: [
+                    {
+                      type: ComponentType.TEXT_DISPLAY,
+                      content: this.logs.length ? `${this.logs.slice(-MAX_ACTIVITY_LOGS).join('\n')}` : `-# *${this.t('recording.panel.no_activity')}*`
+                    }
+                  ]
+                }
+              ]
             },
             {
               type: ComponentType.ACTION_ROW,
@@ -1106,17 +1103,27 @@ export default class Recording {
                   disabled: this.state !== RecordingState.RECORDING && this.state !== RecordingState.RECONNECTING,
                   emoji: this.emojis.getPartial('addnote')
                 },
-                ...(this.connection?.daveProtocolVersion && this.connection.daveProtocolVersion > 0
-                  ? [
-                      {
-                        type: ComponentType.BUTTON,
-                        style: ButtonStyle.SECONDARY,
-                        custom_id: `rec:${this.id}:e2ee`,
-                        disabled: this.state !== RecordingState.RECORDING && this.state !== RecordingState.RECONNECTING,
-                        emoji: this.emojis.getPartial('e2ee')
-                      }
-                    ]
-                  : [])
+                {
+                  type: ComponentType.OVERFLOW_MENU,
+                  groups: [
+                    {
+                      components: [
+                        {
+                          type: ComponentType.MENU_ACTION_ITEM,
+                          style: MenuActionItemStyle.DEFAULT,
+                          label: this.t('e2ee.view_details'),
+                          custom_id: `rec:${this.id}:e2ee`,
+                          disabled:
+                            this.state !== RecordingState.RECORDING &&
+                            this.state !== RecordingState.RECONNECTING &&
+                            this.connection?.daveProtocolVersion &&
+                            this.connection.daveProtocolVersion > 0,
+                          emoji: this.emojis.getPartial('e2ee')
+                        }
+                      ]
+                    }
+                  ]
+                }
               ]
             }
           ]
