@@ -1087,7 +1087,9 @@ export default class Recording {
                   components: [
                     {
                       type: ComponentType.TEXT_DISPLAY,
-                      content: this.logs.length ? `${this.logs.slice(-MAX_ACTIVITY_LOGS).join('\n')}` : `-# *${this.t('recording.panel.no_activity')}*`
+                      content: this.logs.length
+                        ? `${this.logs.slice(-MAX_ACTIVITY_LOGS).join('\n')}`
+                        : `-# *${this.t('recording.panel.no_activity')}*`
                     }
                   ]
                 }
