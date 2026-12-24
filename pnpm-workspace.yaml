@@ -41,7 +41,7 @@ minimumReleaseAgeExclude:
   - mediabunny@1.56.0 || 1.66.0
   - execa@10.1.0
   - slash-create@7.1.0
-  - mediaweasel@0.0.4
+  - mediaweasel@0.0.5
 patchedDependencies:
   '@discordjs/node-pre-gyp@0.4.5': patches/@discordjs__node-pre-gyp@0.4.5.patch
   svelte-awesome-color-picker: patches/svelte-awesome-color-picker.patch

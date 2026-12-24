@@ -269,8 +269,8 @@ importers:
         specifier: 'catalog:'
         version: 6.2.0(supports-color@8.1.1)
       mediaweasel:
-        specifier: ^0.0.4
-        version: 0.0.4
+        specifier: ^0.0.5
+        version: 0.0.5
       nanoid:
         specifier: 'catalog:'
         version: 6.0.2
@@ -4966,8 +4966,8 @@ packages:
   mediabunny@1.66.8:
     resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
 
-  mediaweasel@0.0.4:
-    resolution: {integrity: sha512-MkW65OICAa+LWUDKAYXWGfh1YK0Qn2zjVnTpHXStHBP5E7WZYU7OHY8/evkZ3PQhb2Kf2Arv6GjQbiu32TG5IA==}
+  mediaweasel@0.0.5:
+    resolution: {integrity: sha512-5I6MM4ggd6EAFy+5ReteZZgxd9/lSiTFkK/GpRNh3DyIXYa125RBjbUUf/GzDKlrne1S/101zTpTY9OhBc+S3A==}
     engines: {node: '>=20.0.0'}
 
   memoizee@0.4.17:
@@ -9996,7 +9996,7 @@ snapshots:
       '@types/dom-mediacapture-transform': 0.1.11
       '@types/dom-webcodecs': 0.1.13
 
-  mediaweasel@0.0.4:
+  mediaweasel@0.0.5:
     dependencies:
       '@snazzah/davey': 0.2.1
       '@stablelib/xchacha20poly1305': 2.0.1
