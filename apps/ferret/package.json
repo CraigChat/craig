@@ -26,6 +26,7 @@
     "@craig/db": "workspace:*",
     "@craig/logger": "workspace:*",
     "@henrygd/queue": "^1.2.1",
+    "@mediabunny/aac-encoder": "^1.64.0",
     "@mediabunny/flac-encoder": "^1.66.8",
     "@wasm-audio-decoders/flac": "^0.2.12",
     "destr": "catalog:",

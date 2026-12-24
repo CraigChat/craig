@@ -10,11 +10,13 @@ import {
   parseCraigPayload,
   stripVadPacket
 } from './craig';
+import { crc32 } from './crc32';
 import { MixedProcessor } from './mixed-processor';
-import { createPage } from './ogg';
+import { createPage, OggPageParser } from './ogg';
 import { getFramesInPacket, getFrameSize } from './opus';
 import { MinizelProcessor } from './processor';
 import { FLAC, OPUS, SILENT_OPUS } from './util';
+import { createZip } from './zip';
 
 const text = new TextEncoder();
 const VAD_HEADER = new Uint8Array([0x45, 0x43, 0x56, 0x41, 0x44, 0x44, 0x03, 0x00, 0x00, 0x03, 0x01]);
@@ -293,8 +295,8 @@ test('processors retain parser worker errors, wake processing, and cancel input'
     processor.failWorker('bad page');
     await Promise.resolve();
 
-    assert.match(processor.workerError.message, /bad page/);
-    assert.equal(cancelledWith, processor.workerError);
+    assert.match(processor.failure.message, /bad page/);
+    assert.equal(cancelledWith, processor.failure);
     assert.equal(workerWoken, true);
   }
 });
@@ -312,4 +314,121 @@ test('MinizelProcessor finalizes outputs created while queued writes drain', asy
   await processor.finalizeOutputs();
 
   assert.equal(closed, true);
+});
+
+test('processors fail and stop reading when a queued write errors', async () => {
+  const quotaError = new DOMException('Out of space', 'QuotaExceededError');
+  const processor = new MinizelProcessor({ reader: null!, directoryHandle: null!, format: 'ogg' }) as any;
+  let cancelledWith: Error | undefined;
+  let woken = false;
+  processor.reader = { cancel: async (reason: Error) => (cancelledWith = reason) };
+  processor.readerPausedResolve = () => (woken = true);
+  processor.ensureWriter = async () => {
+    throw quotaError;
+  };
+
+  processor.writePage(1, new Uint8Array(4));
+
+  await assert.rejects(processor.finalizeOutputs(), quotaError);
+  assert.equal(cancelledWith, quotaError);
+  assert.equal(woken, true);
+});
+
+test('crc32 matches known values and can be continued', () => {
+  const data = text.encode('123456789');
+  assert.equal(crc32(data), 0xcbf43926);
+  assert.equal(crc32(new Uint8Array(0)), 0);
+  assert.equal(crc32(data.subarray(3), crc32(data.subarray(0, 3))), 0xcbf43926);
+});
+
+test('createZip stores entries uncompressed with their offsets', async () => {
+  const files = ['first', 'second file'].map((content, i) => ({ name: `${i + 1}.txt`, data: new Blob([content]), crc: crc32(text.encode(content)) }));
+  const bytes = new Uint8Array(await createZip(files).arrayBuffer());
+  const view = new DataView(bytes.buffer);
+
+  const end = bytes.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  assert.equal(view.getUint16(end + 10, true), 2);
+
+  let central = view.getUint32(end + 16, true);
+  for (const file of files) {
+    assert.equal(view.getUint32(central, true), 0x02014b50);
+    assert.equal(view.getUint32(central + 16, true), file.crc);
+    const local = view.getUint32(central + 42, true);
+    assert.equal(view.getUint32(local, true), 0x04034b50);
+    const dataStart = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    assert.deepEqual(bytes.slice(dataStart, dataStart + file.data.size), new Uint8Array(await file.data.arrayBuffer()));
+    central += 46 + view.getUint16(central + 28, true) + view.getUint16(central + 30, true);
+  }
+  assert.equal(central, end);
+});
+
+test('OggPageParser finds the same pages however the data is chunked', () => {
+  const pages = Array.from({ length: 20 }, (_, i) =>
+    createPage({
+      version: 0,
+      headerType: 0,
+      granulePosition: BigInt(i * 960),
+      bitstreamSerialNumber: 1,
+      pageSequenceNumber: i,
+      payload: new Uint8Array(i * 30).fill(i)
+    })
+  );
+  const junk = text.encode('Ogjunk');
+  const data = new Uint8Array(Buffer.concat([junk, ...pages.slice(0, 10), junk, ...pages.slice(10)]));
+
+  for (const size of [1, 3, 7, 100, 1000, data.length]) {
+    const parser = new OggPageParser();
+    const found: Uint8Array[] = [];
+    let consumed = 0;
+    for (let i = 0; i < data.length; i += size) consumed += parser.push(data.subarray(i, i + size), (page) => found.push(page));
+    assert.deepEqual(
+      found.map((p) => [...p]),
+      pages.map((p) => [...p]),
+      `chunk size ${size}`
+    );
+    assert.equal(consumed, data.length);
+  }
+});
+
+test('OggPageParser handles large chunks in linear time', () => {
+  const page = createPage({
+    version: 0,
+    headerType: 0,
+    granulePosition: 0n,
+    bitstreamSerialNumber: 1,
+    pageSequenceNumber: 0,
+    payload: new Uint8Array(200)
+  });
+  const count = 200_000;
+  const data = new Uint8Array(page.length * count);
+  for (let i = 0; i < count; i++) data.set(page, i * page.length);
+
+  let found = 0;
+  const start = performance.now();
+  new OggPageParser().push(data, () => found++);
+  assert.equal(found, count);
+  // Takes well under a second, but many minutes if the buffer is copied for every page
+  assert.ok(performance.now() - start < 10_000);
+});
+
+test('MixedProcessor counts audio waiting to be encoded and resumes once it drains', async () => {
+  const processor = new MixedProcessor({ reader: null!, fileHandle: null!, format: 'wav' }) as any;
+  let finishEncode = () => {};
+  processor.mbSampleSource = { add: () => new Promise<void>((resolve) => (finishEncode = resolve)) };
+  let resumed = false;
+  processor.readerPaused = true;
+  processor.readerPausedResolve = () => (resumed = true);
+  processor.unparsedBytes = 1_000;
+
+  processor.enqueueSample(new Float32Array(960), new Float32Array(960), 0);
+  assert.equal(processor.estimatedQueuedBytes(), 960 * 2 * 4);
+  assert.equal(processor.heldBytes(), 960 * 2 * 4 + 1_000);
+  assert.equal(resumed, false);
+
+  finishEncode();
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(processor.estimatedQueuedBytes(), 0);
+  assert.equal(processor.heldBytes(), 1_000);
+  assert.equal(resumed, true);
 });

@@ -29,7 +29,8 @@ import {
   opusTagsAreIncorrect,
   SILENT_FLAC_44K,
   SILENT_FLAC_48K,
-  SILENT_OPUS
+  SILENT_OPUS,
+  splitChunk
 } from './util';
 
 export interface MinizelProcessorOptions {
@@ -87,11 +88,12 @@ export class MinizelProcessor {
   private readerPaused = false;
   private readerPausedResolve: (() => void) | null = null;
   private _workerDone: (() => void) | null = null;
-  private workerError: Error | null = null;
-  private aborted = false;
+  private failure: Error | null = null;
+  private running: Promise<void> | null = null;
 
   // File system
   private directoryHandle: FileSystemDirectoryHandle;
+  private createdFiles = new Set<string>();
   private writers = new Map<number, FileSystemWritableFileStream>();
   private writerCache = new Map<number, Uint8Array[]>();
 
@@ -105,6 +107,8 @@ export class MinizelProcessor {
 
   // Stats
   outstandingNetworkBytes = 0;
+  /** What's left of the last downloaded chunk, waiting to be sent to the parser */
+  private unparsedBytes = 0;
   downloadedBytes = 0;
   bytesWritten = new Map<number, number>();
   private queuedBytes = new Map<number, number>();
@@ -153,6 +157,11 @@ export class MinizelProcessor {
     return t;
   }
 
+  /** Get all bytes held in memory. Unlike totalQueuedBytes, this has the bytes that can't be processed until there's room for them. */
+  heldBytes(): number {
+    return this.unparsedBytes + this.totalQueuedBytes();
+  }
+
   /** Get stats for all tracks */
   getTrackStats(): TrackStats[] {
     const stats: TrackStats[] = [];
@@ -175,22 +184,14 @@ export class MinizelProcessor {
 
   /** Abort processing and clean up created files */
   abort(): void {
-    this.aborted = true;
-    if (this.readerPausedResolve) {
-      this.readerPausedResolve();
-      this.readerPausedResolve = null;
-    }
+    this.fail(new DOMException('Processing was cancelled', 'AbortError'));
   }
 
+  /** Wait for processing to stop and remove the files that it created */
   async cleanup(): Promise<void> {
-    for (const writer of this.writers.values()) {
-      try {
-        await writer.close();
-      } catch {}
-    }
+    await this.running?.catch(() => {});
 
-    for (const serial of this.writers.keys()) {
-      const fileName = this.onFileName?.(serial) ?? `track-${serial}.${this.format}`;
+    for (const fileName of this.createdFiles) {
       try {
         await this.directoryHandle.removeEntry(fileName);
       } catch {}
@@ -256,6 +257,15 @@ export class MinizelProcessor {
     return decoder.decode(frame);
   }
 
+  /** Queue a write, failing the whole process if it errors (i.e. when running out of space) */
+  private enqueue(queue: Queue, task: () => Promise<void>): void {
+    queue
+      .add(async () => {
+        if (!this.failure) await task();
+      })
+      .catch((e) => this.fail(e));
+  }
+
   private writePacket(serial: number, position: bigint, frame?: Uint8Array): void {
     if (!this.queues.has(serial)) {
       this.queues.set(serial, newQueue(1));
@@ -272,7 +282,7 @@ export class MinizelProcessor {
       this.queuedBytes.set(serial, (this.queuedBytes.get(serial) ?? 0) + frameCopy.byteLength);
     }
 
-    q.add(async () => {
+    this.enqueue(q, async () => {
       // Acquire bounded slot inside the queue task
       await bounded.acquire();
       try {
@@ -291,7 +301,11 @@ export class MinizelProcessor {
         } else {
           // Decode frame
           const type = this.streamTypes.get(serial)!;
-          const decoded = await this.decodeFrame(serial, type, frameCopy);
+          const decoded = await this.decodeFrame(serial, type, frameCopy).catch((e) => {
+            console.warn(`[Minizel] Skipping undecodable packet in track ${serial}`, e);
+            return null;
+          });
+          if (!decoded?.channelData[0]?.length) return;
           channelData = decoded.channelData;
           sampleRate = decoded.sampleRate;
         }
@@ -332,7 +346,7 @@ export class MinizelProcessor {
 
     const q = this.queues.get(serial)!;
     this.queuedBytes.set(serial, (this.queuedBytes.get(serial) ?? 0) + chunk.byteLength);
-    q.add(async () => {
+    this.enqueue(q, async () => {
       let movedToCache = false;
       try {
         await this.ensureWriter(serial);
@@ -377,7 +391,13 @@ export class MinizelProcessor {
     if (this.writers.has(serial) || this.mbSampleSources.has(serial)) return;
 
     const fname = this.onFileName?.(serial) ?? `track-${serial}.${this.format}`;
+    // Keep track of new files, so that cleaning up doesn't remove files from a previous download
+    const exists = await this.directoryHandle.getFileHandle(fname).then(
+      () => true,
+      () => false
+    );
     const fileHandle = await this.directoryHandle.getFileHandle(fname, { create: true });
+    if (!exists) this.createdFiles.add(fname);
 
     if (this.format === 'ogg') {
       const ws = await fileHandle.createWritable();
@@ -425,19 +445,29 @@ export class MinizelProcessor {
     }
   }
 
-  private failWorker(message: string): void {
-    if (this.workerError) return;
-    this.workerError = new Error(`Ogg parser worker failed: ${message}`);
+  /** Stop everything with an error, only the first one is kept */
+  private fail(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
     this._workerDone?.();
-    this.reader.cancel(this.workerError).catch(() => {});
+    this.reader.cancel(error).catch(() => {});
     this.readerPausedResolve?.();
     this.readerPausedResolve = null;
+  }
+
+  private throwIfFailed(): void {
+    if (this.failure) throw this.failure;
+  }
+
+  private failWorker(message: string): void {
+    this.fail(new Error(`Ogg parser worker failed: ${message}`));
   }
 
   private async finalizeOutputs(): Promise<void> {
     await Promise.all(
       Array.from(this.queues.entries()).map(async ([serial, queue]) => {
         await queue.done();
+        this.throwIfFailed();
         if (this.format === 'ogg') {
           await this.flushWriterCache(serial);
           await this.writers.get(serial)?.close();
@@ -451,7 +481,7 @@ export class MinizelProcessor {
   }
 
   private onWorkerMessage(msg: WorkerMessage): void {
-    if (this.aborted) return;
+    if (this.failure) return;
 
     if (msg.type === 'page') {
       const pageBuf = new Uint8Array(msg.page);
@@ -545,7 +575,12 @@ export class MinizelProcessor {
     else if (msg.type === 'done') this._workerDone?.();
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.running = this.run();
+    return this.running;
+  }
+
+  private async run(): Promise<void> {
     if (this.format !== 'ogg') {
       const silenceOpusDecoder = new OpusDecoderWebWorker({ forceStereo: true, sampleRate: 48_000 });
       const silenceFlacDecoder = new FLACDecoderWebWorker();
@@ -575,25 +610,29 @@ export class MinizelProcessor {
 
     try {
       try {
-        while (!this.aborted) {
+        while (!this.failure) {
           const { done, value } = await this.reader.read();
           if (done) {
-            if (this.workerError) throw this.workerError;
+            this.throwIfFailed();
             worker.postMessage({ type: 'end' });
             break;
           }
           if (!value) continue;
 
-          this.outstandingNetworkBytes += value.byteLength;
           this.downloadedBytes += value.byteLength;
-          worker.postMessage({ type: 'chunk', chunk: value.buffer }, [value.buffer]);
-          this.onProgress?.();
+          this.unparsedBytes = value.byteLength;
+          for (const chunk of splitChunk(value)) {
+            this.unparsedBytes -= chunk.byteLength;
+            this.outstandingNetworkBytes += chunk.byteLength;
+            worker.postMessage({ type: 'chunk', chunk: chunk.buffer }, [chunk.buffer]);
+            this.onProgress?.();
 
-          // Backpressure
-          const totalQueued = this.totalQueuedBytes();
-          if (totalQueued > HIGH_WATERMARK) {
-            this.readerPaused = true;
-            await new Promise<void>((resolve) => (this.readerPausedResolve = resolve));
+            // Backpressure
+            if (this.totalQueuedBytes() > HIGH_WATERMARK) {
+              this.readerPaused = true;
+              await new Promise<void>((resolve) => (this.readerPausedResolve = resolve));
+            }
+            if (this.failure) break;
           }
         }
       } finally {
@@ -602,10 +641,9 @@ export class MinizelProcessor {
         } catch {}
       }
 
-      if (!this.aborted) {
-        await waitForWorker;
-        if (this.workerError) throw this.workerError;
-      }
+      this.throwIfFailed();
+      await waitForWorker;
+      this.throwIfFailed();
       worker.terminate();
 
       console.debug(`[Minizel] Worker done. Streams discovered: ${this.streamTypes.size}, Downloaded: ${this.downloadedBytes} bytes`);
@@ -628,14 +666,19 @@ export class MinizelProcessor {
       if (totalWritten === 0 && this.streamTypes.size === 0) {
         throw new Error('No audio tracks were found in the recording');
       }
-    } catch (e) {
-      console.error('Processor error!', e);
+    } catch (err) {
+      const e = this.failure ?? (err as Error);
+      this.fail(e);
+      if (e.name !== 'AbortError') console.error('Processor error!', e);
       worker.terminate();
       await Promise.all(
         Array.from(this.queues.entries()).map(async ([serial, q]) => {
           q.clear();
-          await this.mbOutputs.get(serial)?.cancel();
-          this.mbSampleSources.get(serial)?.close();
+          // An active task may still be creating the output
+          await q.done();
+          try {
+            await this.mbOutputs.get(serial)?.cancel();
+          } catch {}
         })
       );
       await Promise.all(

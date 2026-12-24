@@ -1,5 +1,7 @@
 import { crc32 } from '@craig/common';
 
+import { concatUint8Arrays } from './util';
+
 /** OGG capture pattern 'OggS' as little-endian uint32 */
 export const OGGS = 0x5367674f;
 
@@ -68,4 +70,40 @@ export function createPage(data: OggPageData): Uint8Array {
   view.setUint32(22, crc, true);
 
   return bytes;
+}
+
+/** Splits a stream of bytes into Ogg pages */
+export class OggPageParser {
+  private rest: Uint8Array = new Uint8Array(0);
+
+  /**
+   * Add a chunk and emit every full page as a copy with its own buffer.
+   * @returns The amount of bytes that were consumed, including skipped data between pages
+   */
+  push(chunk: Uint8Array, onPage: (page: Uint8Array<ArrayBuffer>) => void): number {
+    const buf = this.rest.length === 0 ? chunk : concatUint8Arrays(this.rest, chunk);
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+
+    // Move through the buffer with an offset, copying what's left after each page is very slow for large chunks
+    let offset = 0;
+    while (true) {
+      while (offset + 4 <= buf.length && view.getUint32(offset, true) !== OGGS) offset++;
+      // This could be the start of a capture pattern or page that continues in the next chunk
+      if (offset + MIN_PAGE_HEADER_SIZE > buf.length) break;
+
+      const headerLength = MIN_PAGE_HEADER_SIZE + buf[offset + 26]!;
+      if (offset + headerLength > buf.length) break;
+
+      let pageLength = headerLength;
+      for (let i = MIN_PAGE_HEADER_SIZE; i < headerLength; i++) pageLength += buf[offset + i]!;
+      if (offset + pageLength > buf.length) break;
+
+      onPage(new Uint8Array(buf.subarray(offset, offset + pageLength)));
+      offset += pageLength;
+    }
+
+    // Copied so that it doesn't keep the whole chunk in memory
+    this.rest = buf.slice(offset);
+    return offset;
+  }
 }

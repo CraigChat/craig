@@ -16,7 +16,7 @@ import { OpusDecoderWebWorker } from 'opus-decoder';
 
 import { type CorrectedCraigPacket, type CraigAudioType, CraigOggState, CraigTrackCorrector, normalizeAudioToStereo } from './craig';
 import type { PageMeta, WorkerMessage } from './oggParser.worker';
-import { CHUNK_SIZE, HIGH_WATERMARK, LOW_WATERMARK, type MinizelFormat, MIX_BUFFER_SECONDS, MIX_STEP, SAMPLE_RATE } from './util';
+import { CHUNK_SIZE, HIGH_WATERMARK, LOW_WATERMARK, type MinizelFormat, MIX_BUFFER_SECONDS, MIX_STEP, SAMPLE_RATE, splitChunk } from './util';
 
 type MixFormat = Exclude<MinizelFormat, 'ogg'>;
 
@@ -67,8 +67,8 @@ export class MixedProcessor {
   private readerPaused = false;
   private readerPausedResolve: (() => void) | null = null;
   private _workerDone: (() => void) | null = null;
-  private workerError: Error | null = null;
-  private aborted = false;
+  private failure: Error | null = null;
+  private running: Promise<void> | null = null;
 
   // Stream state
   private streamTypes = new Map<number, 'opus' | 'flac'>();
@@ -79,6 +79,10 @@ export class MixedProcessor {
 
   // Stats
   outstandingNetworkBytes = 0;
+  /** What's left of the last downloaded chunk, waiting to be sent to the parser */
+  private unparsedBytes = 0;
+  private undecodedBytes = 0;
+  private unencodedBytes = 0;
   downloadedBytes = 0;
   bytesWritten = 0;
   currentMixPosition = 0;
@@ -116,28 +120,28 @@ export class MixedProcessor {
     return this.excludedTracks.has(serial);
   }
 
-  /** Estimate queued bytes for backpressure (includes network buffer + decoded mix cache) */
+  /** Estimate queued bytes for backpressure (includes network buffer + packets waiting to be decoded + decoded mix cache + mixed audio waiting to be encoded) */
   estimatedQueuedBytes(): number {
     // Calculate approximate size of mix cache (Float32Array = 4 bytes per sample, 2 channels)
     const mixCacheBytes = this.mixCache.reduce((sum, packet) => {
       return sum + (packet.left?.length ?? 0) * 4 + (packet.right?.length ?? 0) * 4;
     }, 0);
-    return this.outstandingNetworkBytes + mixCacheBytes;
+    return this.outstandingNetworkBytes + this.undecodedBytes + mixCacheBytes + this.unencodedBytes;
+  }
+
+  /** Get all bytes held in memory. Unlike estimatedQueuedBytes, this has the bytes that can't be processed until there's room for them. */
+  heldBytes(): number {
+    return this.unparsedBytes + this.estimatedQueuedBytes();
   }
 
   /** Abort processing */
   abort(): void {
-    this.aborted = true;
-    if (this.readerPausedResolve) {
-      this.readerPausedResolve();
-      this.readerPausedResolve = null;
-    }
+    this.fail(new DOMException('Processing was cancelled', 'AbortError'));
   }
 
+  /** Wait for processing to stop and empty the file */
   async cleanup(): Promise<void> {
-    try {
-      await this.mbOutput?.cancel();
-    } catch {}
+    await this.running?.catch(() => {});
 
     try {
       const writable = await this.fileHandle.createWritable();
@@ -196,7 +200,11 @@ export class MixedProcessor {
   private async enqueueSample(left: Float32Array, right: Float32Array, startPosition: number): Promise<void> {
     const blockLength = left.length;
     this.samplesWritten++;
-    this.queue.add(async () => {
+    const bytes = left.byteLength + right.byteLength;
+    this.unencodedBytes += bytes;
+
+    const task = async () => {
+      if (this.failure) return;
       const planar = new Float32Array(blockLength * 2);
       planar.set(left, 0);
       planar.set(right, blockLength);
@@ -214,7 +222,15 @@ export class MixedProcessor {
       } finally {
         sample.close();
       }
-    });
+    };
+    this.queue
+      .add(task)
+      .catch((e) => this.fail(e))
+      .finally(() => {
+        this.unencodedBytes -= bytes;
+        this.checkResume();
+        this.onProgress?.();
+      });
   }
 
   private pruneMixCache(): void {
@@ -312,8 +328,12 @@ export class MixedProcessor {
   }
 
   private enqueueCorrectedPackets(type: CraigAudioType, outputs: CorrectedCraigPacket[]): void {
-    this.decodingQueue.add(async () => {
-      if (this.aborted) return;
+    const bytes = outputs.reduce((sum, output) => sum + output.payload.byteLength, 0);
+    this.undecodedBytes += bytes;
+
+    const task = async () => {
+      this.undecodedBytes -= bytes;
+      if (this.failure) return;
 
       for (const output of outputs) {
         if (output.kind === 'silence') {
@@ -325,7 +345,13 @@ export class MixedProcessor {
         }
 
         this.packetsDecoded++;
-        const decoded = type === 'opus' ? await this.opusDecoder!.decodeFrame(output.payload) : await this.flacDecoder!.decode(output.payload);
+        const decoded = await (type === 'opus' ? this.opusDecoder!.decodeFrame(output.payload) : this.flacDecoder!.decode(output.payload)).catch(
+          (e) => {
+            console.warn('[Minizel] Skipping undecodable packet', e);
+            return null;
+          }
+        );
+        if (!decoded?.channelData[0]?.length) continue;
         let channelData = normalizeAudioToStereo(decoded.channelData);
 
         if (decoded.sampleRate !== SAMPLE_RATE) channelData = resampleAudioBuffer(channelData, decoded.sampleRate, SAMPLE_RATE);
@@ -341,20 +367,30 @@ export class MixedProcessor {
       await this.processMix();
       this.onProgress?.();
       this.checkResume();
-    });
+    };
+    this.decodingQueue.add(task).catch((e) => this.fail(e));
   }
 
-  private failWorker(message: string): void {
-    if (this.workerError) return;
-    this.workerError = new Error(`Ogg parser worker failed: ${message}`);
+  /** Stop everything with an error, only the first one is kept */
+  private fail(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
     this._workerDone?.();
-    this.reader.cancel(this.workerError).catch(() => {});
+    this.reader.cancel(error).catch(() => {});
     this.readerPausedResolve?.();
     this.readerPausedResolve = null;
   }
 
+  private throwIfFailed(): void {
+    if (this.failure) throw this.failure;
+  }
+
+  private failWorker(message: string): void {
+    this.fail(new Error(`Ogg parser worker failed: ${message}`));
+  }
+
   private onWorkerMessage(msg: WorkerMessage): void {
-    if (this.aborted) return;
+    if (this.failure) return;
 
     if (msg.type === 'page') {
       this.pagesReceived++;
@@ -417,7 +453,12 @@ export class MixedProcessor {
     }
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.running = this.run();
+    return this.running;
+  }
+
+  private async run(): Promise<void> {
     this.opusDecoder = new OpusDecoderWebWorker({ forceStereo: true, sampleRate: 48_000 });
     this.flacDecoder = new FLACDecoderWebWorker();
     await Promise.all([this.opusDecoder.ready, this.flacDecoder.ready]);
@@ -439,24 +480,29 @@ export class MixedProcessor {
 
     try {
       try {
-        while (!this.aborted) {
+        while (!this.failure) {
           const { done, value } = await this.reader.read();
           if (done) {
-            if (this.workerError) throw this.workerError;
+            this.throwIfFailed();
             worker.postMessage({ type: 'end' });
             break;
           }
           if (!value) continue;
 
-          this.outstandingNetworkBytes += value.byteLength;
           this.downloadedBytes += value.byteLength;
-          worker.postMessage({ type: 'chunk', chunk: value.buffer }, [value.buffer]);
-          this.onProgress?.();
+          this.unparsedBytes = value.byteLength;
+          for (const chunk of splitChunk(value)) {
+            this.unparsedBytes -= chunk.byteLength;
+            this.outstandingNetworkBytes += chunk.byteLength;
+            worker.postMessage({ type: 'chunk', chunk: chunk.buffer }, [chunk.buffer]);
+            this.onProgress?.();
 
-          // Backpressure
-          if (this.estimatedQueuedBytes() > HIGH_WATERMARK) {
-            this.readerPaused = true;
-            await new Promise<void>((resolve) => (this.readerPausedResolve = resolve));
+            // Backpressure
+            if (this.estimatedQueuedBytes() > HIGH_WATERMARK) {
+              this.readerPaused = true;
+              await new Promise<void>((resolve) => (this.readerPausedResolve = resolve));
+            }
+            if (this.failure) break;
           }
         }
       } finally {
@@ -465,10 +511,9 @@ export class MixedProcessor {
         } catch {}
       }
 
-      if (!this.aborted) {
-        await waitForWorker;
-        if (this.workerError) throw this.workerError;
-      }
+      this.throwIfFailed();
+      await waitForWorker;
+      this.throwIfFailed();
       worker.terminate();
 
       console.debug(`[Minizel] Worker done. Pages: ${this.pagesReceived}, Streams: ${this.streamTypes.size}`);
@@ -480,6 +525,7 @@ export class MixedProcessor {
 
       // Wait for decoding to finish
       await this.decodingQueue.done();
+      this.throwIfFailed();
 
       console.debug(`[Minizel] Decoding done. Packets decoded: ${this.packetsDecoded}, Mix cache size: ${this.mixCache.length}`);
 
@@ -503,6 +549,7 @@ export class MixedProcessor {
 
       // Finalize output
       await this.queue.done();
+      this.throwIfFailed();
       this.mbSampleSource?.close();
       await this.mbOutput!.finalize();
 
@@ -511,13 +558,17 @@ export class MixedProcessor {
       // Final progress update
       this.onProgress?.();
       this.onFinish?.();
-    } catch (e) {
-      console.error('Mixed processor error!', e);
+    } catch (err) {
+      const e = this.failure ?? (err as Error);
+      this.fail(e);
+      if (e.name !== 'AbortError') console.error('Mixed processor error!', e);
       worker.terminate();
       this.queue.clear();
       this.decodingQueue.clear();
-      await this.mbOutput?.cancel();
-      this.mbSampleSource?.close();
+      await Promise.all([this.queue.done(), this.decodingQueue.done()]);
+      try {
+        await this.mbOutput?.cancel();
+      } catch {}
       await this.opusDecoder?.free();
       this.opusDecoder = null;
       await this.flacDecoder?.free();
