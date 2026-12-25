@@ -61,6 +61,13 @@ function buildPages(pages: TestPage[], firstSequence = 0) {
   );
 }
 
+function pagesMessage(...pages: TestPage[]) {
+  const built = buildPages(pages);
+  let offset = 0;
+  const ranges = built.flatMap((page) => [(offset += page.length) - page.length, page.length]);
+  return { type: 'pages', buffer: new Uint8Array(Buffer.concat(built)).buffer, pages: new Uint32Array(ranges) };
+}
+
 let parserWorkers = 0;
 
 /** Runs the parser worker in this thread, since browser workers don't exist here */
@@ -221,6 +228,17 @@ test('CraigOggState applies pause/resume metadata to later packet positions', ()
 
   assert.equal(event?.kind, 'audio-packet');
   assert.equal(event.inputGranulePosition, 9_600n);
+});
+
+test('CraigOggState skips malformed packets', () => {
+  const state = new CraigOggState();
+  const accept = (granulePosition: bigint, payload: Uint8Array) =>
+    state.acceptPage({ serial: 1, granulePosition, headerType: 0, pageSequenceNumber: 0, payload });
+
+  accept(0n, opusHeader());
+  // Has multiple frames, but not how many
+  assert.equal(accept(960n, new Uint8Array([0xfb])), undefined);
+  assert.equal(accept(1_920n, SILENT_OPUS)?.kind, 'audio-packet');
 });
 
 test('CraigTrackCorrector inserts silence for true gaps and drops late packets', () => {
@@ -447,6 +465,20 @@ test('processors retain parser worker errors, wake processing, and cancel input'
     assert.match(processor.failure.message, /bad page/);
     assert.equal(cancelledWith, processor.failure);
     assert.equal(workerWoken, true);
+  }
+});
+
+test('processors fail when handling a worker message errors', () => {
+  const error = new Error('bad correction');
+  for (const processor of [
+    new MinizelProcessor({ reader: { cancel: async () => {} } as any, directoryHandle: null!, format: 'ogg' }),
+    new MixedProcessor({ reader: { cancel: async () => {} } as any, fileHandle: null!, format: 'wav' })
+  ] as any[]) {
+    processor.craigState.acceptPage = () => {
+      throw error;
+    };
+    processor.onWorkerMessage(pagesMessage({ serial: 1, granulePosition: 0n, payload: SILENT_OPUS }));
+    assert.equal(processor.failure, error);
   }
 });
 

@@ -398,7 +398,15 @@ export class MixedProcessor {
 
   private onWorkerMessage(msg: WorkerMessage): void {
     if (this.failure) return;
+    try {
+      this.handleWorkerMessage(msg);
+    } catch (e) {
+      // Nothing else would notice errors from an event listener, and the output would be missing data
+      this.fail(e as Error);
+    }
+  }
 
+  private handleWorkerMessage(msg: WorkerMessage): void {
     if (msg.type === 'pages') {
       for (const page of readPages(msg.buffer, msg.pages)) {
         if (this.failure) return;

@@ -207,7 +207,15 @@ export class CraigOggState {
 
     const inputGranulePosition = page.granulePosition - this.granuleOffset - this.pauseOffset;
     const normalizedGranulePosition = inputGranulePosition < 0n ? 0n : inputGranulePosition;
-    const framesInPacket = stream.type === 'opus' ? getFramesInPacket(payload) : 1;
+    let framesInPacket = 1;
+    if (stream.type === 'opus') {
+      try {
+        framesInPacket = getFramesInPacket(payload);
+      } catch (e) {
+        console.warn(`[Minizel] Skipping malformed packet in track ${page.serial}`, e);
+        return undefined;
+      }
+    }
     const frameSize = stream.type === 'opus' ? getFrameSize(payload) : FLAC_PACKET_TIME;
 
     return {
