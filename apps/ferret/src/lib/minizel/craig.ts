@@ -135,15 +135,6 @@ export function normalizeAudioToStereo(channelData: Float32Array[]): Float32Arra
   return [channelData[0]!, channelData[1]!];
 }
 
-export function makePlanarF32(channelData: Float32Array[]): Float32Array {
-  const frameCount = channelData[0]?.length ?? 0;
-  const planar = new Float32Array(channelData.length * frameCount);
-  for (let ch = 0; ch < channelData.length; ch++) {
-    planar.set(channelData[ch]!, ch * frameCount);
-  }
-  return planar;
-}
-
 export class CraigOggState {
   private streams = new Map<number, StreamInfo>();
   private granuleOffset: bigint | null = null;

@@ -14,7 +14,7 @@ import {
 } from 'mediabunny';
 import { OpusDecoderWebWorker } from 'opus-decoder';
 
-import { type CorrectedCraigPacket, type CraigAudioType, CraigOggState, CraigTrackCorrector, makePlanarF32, normalizeAudioToStereo } from './craig';
+import { type CorrectedCraigPacket, type CraigAudioType, CraigOggState, CraigTrackCorrector, normalizeAudioToStereo } from './craig';
 import { getPageSize, type OggPageData, readPages, type ReceivedPage, writePage } from './ogg';
 import type { WorkerMessage } from './oggParser.worker';
 import {
@@ -23,7 +23,7 @@ import {
   concatUint8Arrays,
   HIGH_WATERMARK,
   LOW_WATERMARK,
-  MAX_PENDING_SAMPLES,
+  MAX_BATCH_PACKETS,
   type MinizelFormat,
   OPUS_TAGS,
   opusTagsAreIncorrect,
@@ -56,32 +56,10 @@ export interface TrackStats {
 
 type WriterCache = { view: DataView<ArrayBuffer>; length: number };
 
-/**
- * Bounded queue to limit samples in-flight per track
- */
-class BoundedQueue {
-  private pending = 0;
-  private waiters: (() => void)[] = [];
+/** Silence when there is no frame */
+type PendingPacket = { position: number; frame?: Uint8Array };
 
-  constructor(private maxPending: number = MAX_PENDING_SAMPLES) {}
-
-  async acquire(): Promise<void> {
-    while (this.pending >= this.maxPending) {
-      await new Promise<void>((r) => this.waiters.push(r));
-    }
-    this.pending++;
-  }
-
-  release(): void {
-    if (this.pending <= 0) return;
-    this.pending--;
-    this.waiters.shift()?.();
-  }
-
-  get size(): number {
-    return this.pending;
-  }
-}
+type DecodedAudio = { channelData: Float32Array[]; sampleRate: number };
 
 export class MinizelProcessor {
   private reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -130,7 +108,7 @@ export class MinizelProcessor {
   private mbOutputs = new Map<number, Output>();
   private mbSampleSources = new Map<number, AudioSampleSource>();
   private queues = new Map<number, Queue>();
-  private boundedQueues = new Map<number, BoundedQueue>();
+  private pendingPackets = new Map<number, PendingPacket[]>();
 
   // Callbacks
   onFileName?: (serial: number) => string;
@@ -178,7 +156,7 @@ export class MinizelProcessor {
         type,
         bytesWritten: this.bytesWritten.get(serial) ?? 0,
         queuedBytes: this.queuedBytes.get(serial) ?? 0,
-        queueSize: this.boundedQueues.get(serial)?.size ?? 0,
+        queueSize: this.pendingPackets.get(serial)?.length ?? 0,
         position,
         sampleRate,
         positionSeconds: position / sampleRate
@@ -242,7 +220,8 @@ export class MinizelProcessor {
     return new StreamTarget(writable, { chunked: true, chunkSize: CHUNK_SIZE });
   }
 
-  private async decodeFrame(serial: number, type: CraigAudioType, frame: Uint8Array) {
+  /** Get a function that decodes the next frame of a track. Frames are decoded in the order of the calls, without having to wait for each one. */
+  private async getDecoder(serial: number, type: CraigAudioType): Promise<(frame: Uint8Array) => Promise<DecodedAudio>> {
     if (type === 'opus') {
       let decoder = this.opusDecoders.get(serial);
       if (!decoder) {
@@ -250,7 +229,7 @@ export class MinizelProcessor {
         this.opusDecoders.set(serial, decoder);
         await decoder.ready;
       }
-      return decoder.decodeFrame(frame);
+      return (frame) => decoder.decodeFrame(frame);
     }
 
     let decoder = this.flacDecoders.get(serial);
@@ -259,7 +238,7 @@ export class MinizelProcessor {
       this.flacDecoders.set(serial, decoder);
       await decoder.ready;
     }
-    return decoder.decode(frame);
+    return (frame) => decoder.decode(frame);
   }
 
   /** Queue a write, failing the whole process if it errors (i.e. when running out of space) */
@@ -272,71 +251,87 @@ export class MinizelProcessor {
   }
 
   private writePacket(serial: number, position: bigint, frame?: Uint8Array): void {
-    if (!this.queues.has(serial)) {
-      this.queues.set(serial, newQueue(1));
-      this.boundedQueues.set(serial, new BoundedQueue());
+    if (frame) this.addQueuedBytes(serial, frame.byteLength);
+
+    const packet = { position: Number(position), frame };
+    const pending = this.pendingPackets.get(serial);
+    if (pending) {
+      pending.push(packet);
+      return;
     }
 
-    const q = this.queues.get(serial)!;
-    const bounded = this.boundedQueues.get(serial)!;
-
-    // Copy the frame if provided since it references a transferred buffer
-    const frameCopy = frame ? frame.slice() : undefined;
-
-    if (frameCopy) this.addQueuedBytes(serial, frameCopy.byteLength);
-
-    this.enqueue(q, async () => {
-      // Acquire bounded slot inside the queue task
-      await bounded.acquire();
-      try {
-        await this.ensureWriter(serial);
-        const source = this.mbSampleSources.get(serial);
-        if (!source) return;
-
-        let channelData: Float32Array[];
-        let sampleRate: number;
-
-        if (!frameCopy) {
-          // Silent frame
-          const flacRate = this.streamFlacRates.get(serial) ?? 48000;
-          channelData = flacRate === 44100 ? this.silentAudioBuffer44k! : this.silentAudioBuffer!;
-          sampleRate = flacRate;
-        } else {
-          // Decode frame
-          const type = this.streamTypes.get(serial)!;
-          const decoded = await this.decodeFrame(serial, type, frameCopy).catch((e) => {
-            console.warn(`[Minizel] Skipping undecodable packet in track ${serial}`, e);
-            return null;
-          });
-          if (!decoded?.channelData[0]?.length) return;
-          channelData = decoded.channelData;
-          sampleRate = decoded.sampleRate;
-        }
-
-        channelData = normalizeAudioToStereo(channelData);
-        const planarData = makePlanarF32(channelData);
-
-        const sample = new AudioSample({
-          data: planarData,
-          format: 'f32-planar',
-          numberOfChannels: 2,
-          sampleRate,
-          timestamp: Number(position) / sampleRate
-        });
-
+    // Packets that come in before this gets to run are processed along with it
+    this.pendingPackets.set(serial, [packet]);
+    let queue = this.queues.get(serial);
+    if (!queue) this.queues.set(serial, (queue = newQueue(1)));
+    this.enqueue(queue, async () => {
+      const packets = this.pendingPackets.get(serial)!;
+      this.pendingPackets.delete(serial);
+      await this.ensureWriter(serial);
+      for (let i = 0; i < packets.length && !this.failure; i += MAX_BATCH_PACKETS) {
+        const batch = packets.slice(i, i + MAX_BATCH_PACKETS);
         try {
-          await source.add(sample);
+          await this.encodePackets(serial, batch);
         } finally {
-          // CRITICAL: Always close sample to free memory
-          sample.close();
+          this.addQueuedBytes(serial, -batch.reduce((bytes, { frame }) => bytes + (frame?.byteLength ?? 0), 0));
+          this.checkResume();
+          this.onProgress?.();
         }
-      } finally {
-        if (frameCopy) this.addQueuedBytes(serial, -frameCopy.byteLength);
-        bounded.release();
-        this.checkResume();
-        this.onProgress?.();
       }
     });
+  }
+
+  private async encodePackets(serial: number, packets: PendingPacket[]): Promise<void> {
+    const decode = packets.some(({ frame }) => frame) ? await this.getDecoder(serial, this.streamTypes.get(serial)!) : null;
+    const flacRate = this.streamFlacRates.get(serial) ?? 48_000;
+    const silence = { channelData: flacRate === 44_100 ? this.silentAudioBuffer44k! : this.silentAudioBuffer!, sampleRate: flacRate };
+    const decoded = await Promise.all(
+      packets.map(({ frame }) =>
+        frame
+          ? decode!(frame).catch((e) => {
+              console.warn(`[Minizel] Skipping undecodable packet in track ${serial}`, e);
+              return null;
+            })
+          : silence
+      )
+    );
+
+    let run: { position: number; length: number; sampleRate: number; parts: Float32Array[][] } | null = null;
+    for (const [i, audio] of decoded.entries()) {
+      const length = audio?.channelData[0]?.length;
+      if (!audio || !length) continue;
+
+      // Mediabunny fills gaps between samples with silence, so only merge audio without any (i.e. from a packet that couldn't be decoded).
+      // Native AAC encoders may depend on how the audio is split.
+      const { position } = packets[i]!;
+      const continues = run && run.position + run.length === position && run.sampleRate === audio.sampleRate;
+      if (!run || !continues || this.format === 'aac') {
+        if (run) await this.encodeAudio(serial, run);
+        run = { position, length: 0, sampleRate: audio.sampleRate, parts: [] };
+      }
+      run.parts.push(normalizeAudioToStereo(audio.channelData));
+      run.length += length;
+    }
+    if (run) await this.encodeAudio(serial, run);
+  }
+
+  private async encodeAudio(serial: number, audio: { position: number; length: number; sampleRate: number; parts: Float32Array[][] }): Promise<void> {
+    const { position, length, sampleRate, parts } = audio;
+    const data = new Float32Array(length * 2);
+    let offset = 0;
+    for (const [left, right] of parts) {
+      data.set(left!, offset);
+      data.set(right!, length + offset);
+      offset += left!.length;
+    }
+
+    const sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: 2, sampleRate, timestamp: position / sampleRate });
+    try {
+      await this.mbSampleSources.get(serial)!.add(sample);
+    } finally {
+      // CRITICAL: Always close sample to free memory
+      sample.close();
+    }
   }
 
   private addQueuedBytes(serial: number, bytes: number): void {

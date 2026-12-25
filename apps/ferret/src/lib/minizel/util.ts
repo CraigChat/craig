@@ -31,8 +31,8 @@ export const CHUNK_SIZE = 256 * 1024; // 256 KB
 /** Largest chunk to parse at once, browsers can return everything that was buffered while reading was paused */
 export const MAX_PARSE_CHUNK_SIZE = 1024 * 1024; // 1 MB
 
-/** Max samples in-flight per track to prevent memory buildup */
-export const MAX_PENDING_SAMPLES = 50;
+/** Max packets to decode and encode at once per track, a second of audio */
+export const MAX_BATCH_PACKETS = 50;
 
 /** Max seconds to buffer for mixing */
 export const MIX_BUFFER_SECONDS = 3;

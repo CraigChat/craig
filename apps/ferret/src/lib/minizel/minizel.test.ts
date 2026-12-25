@@ -1,15 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  CraigOggState,
-  CraigTrackCorrector,
-  FLAC_TAGS_MAGIC,
-  makePlanarF32,
-  normalizeAudioToStereo,
-  parseCraigPayload,
-  stripVadPacket
-} from './craig';
+import { OpusDecoderWebWorker } from 'opus-decoder';
+
+import { CraigOggState, CraigTrackCorrector, FLAC_TAGS_MAGIC, normalizeAudioToStereo, parseCraigPayload, stripVadPacket } from './craig';
 import { crc32 } from './crc32';
 import { MixedProcessor } from './mixed-processor';
 import { createPage, OggPageParser } from './ogg';
@@ -332,12 +326,6 @@ test('normalizeAudioToStereo duplicates mono and truncates extra channels', () =
     surround.map((c) => c[0]),
     [1, 2]
   );
-});
-
-test('makePlanarF32 packs stereo channels for Mediabunny AudioSample', () => {
-  const planar = makePlanarF32([new Float32Array([1, 2]), new Float32Array([3, 4])]);
-
-  assert.deepEqual([...planar], [1, 2, 3, 4]);
 });
 
 test('Opus packet helpers preserve kitchen frame sizing assumptions', () => {
@@ -772,4 +760,35 @@ test('MixedProcessor decodes simultaneous tracks separately', async () => {
   const error = mix.reduce((max, sample, i) => Math.max(max, Math.abs(sample - (first[i]! + second[i]!) / 2)), 0);
   assert.ok(error < 1e-6, `differs by ${error}`);
   assert.equal(ParserWorker.active, 0);
+});
+
+test('MinizelProcessor leaves a gap of silence for packets that cannot be decoded', async () => {
+  // The corrupt packet has 2 frames of the same size, but an odd amount of bytes for them
+  const voice = voicePacket(73);
+  const corrupt = new Uint8Array([0xf9, 1, 2, 3]);
+  const frames = [voice, voice, corrupt, voice, SILENT_OPUS, corrupt, corrupt, voice];
+
+  const decoder = new OpusDecoderWebWorker({ forceStereo: true, sampleRate: 48_000 });
+  await decoder.ready;
+  const expected: number[] = [];
+  for (const frame of frames) {
+    const { channelData, samplesDecoded } = await decoder.decodeFrame(frame);
+    const length = frame === corrupt ? 1_920 : 960;
+    assert.equal(samplesDecoded, frame === corrupt ? 0 : 960);
+    for (let i = 0; i < length; i++) expected.push(channelData[0]![i] ?? 0, channelData[1]![i] ?? 0);
+  }
+  await decoder.free();
+  assert.ok(expected.some((sample) => Math.abs(sample) > 0.01));
+
+  let position = 960n;
+  const pages: TestPage[] = [{ serial: 1, granulePosition: 0n, payload: opusHeader() }];
+  for (const payload of frames) {
+    pages.push({ serial: 1, granulePosition: position, payload });
+    position += payload === corrupt ? 1_920n : 960n;
+  }
+  const { files } = await exportTracks(new Uint8Array(Buffer.concat(buildPages(pages))), 'wav');
+
+  const wav = files.get('1')!;
+  const bytes = expected.length * 4;
+  assert.equal(Buffer.compare(wav.subarray(wav.length - bytes), new Uint8Array(new Float32Array(expected).buffer)), 0);
 });
