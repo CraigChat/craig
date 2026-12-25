@@ -104,7 +104,6 @@ export const GET: RequestHandler = async ({ url, params, request }) => {
     }
   }
 
-  // Readable.from is in object mode, so this counts chunks (up to 256 KiB each), not bytes
   const nodeStream = Readable.from(generateChunks(), { highWaterMark: 2 });
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 
