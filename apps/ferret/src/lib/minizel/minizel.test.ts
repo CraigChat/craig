@@ -165,12 +165,13 @@ async function exportTracks(
 }
 
 /** Mix tracks and get the samples of the left channel */
-async function mixTracks(pages: TestPage[], onProgress?: (processor: MixedProcessor) => void) {
+async function mixTracks(pages: TestPage[], excludedTracks?: Set<number>, onProgress?: (processor: MixedProcessor) => void) {
   const storage = memoryDirectory();
   const processor: MixedProcessor = new MixedProcessor({
     reader: new Blob([Buffer.concat(buildPages(pages))]).stream().getReader(),
     fileHandle: await storage.directory.getFileHandle('mix', { create: true }),
     format: 'wav',
+    excludedTracks,
     onProgress: () => onProgress?.(processor)
   });
   (globalThis as any).Worker = ParserWorker;
@@ -180,8 +181,8 @@ async function mixTracks(pages: TestPage[], onProgress?: (processor: MixedProces
   return samples.filter((_, i) => i % 2 === 0);
 }
 
-/** An Opus packet with a sound */
-const voicePacket = (seed = 73) => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * seed) & 0xff));
+/** Opus packets with a sound, the one for each seed is different */
+const voicePacket = (seed: 73 | 101 = 73) => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * seed) & 0xff));
 
 test('parseCraigPayload strips VAD header and detects Opus headers', () => {
   const parsed = parseCraigPayload(withVad(opusHeader(1)), undefined);
@@ -423,7 +424,7 @@ test('MixedProcessor retains inserted silence packets as active mix timeline', a
   processor.decodingQueue = { add: (run: () => Promise<void>) => (task = run()) };
   processor.processMix = async () => {};
 
-  processor.enqueueCorrectedPackets('opus', [
+  processor.enqueueCorrectedPackets(1, 'opus', [
     { kind: 'silence', payload: new Uint8Array(0), logicalGranulePosition: 0n, granulePosition: 0n, durationSamples: 960n }
   ]);
   await task;
@@ -713,7 +714,7 @@ test('MixedProcessor mixes long silences without holding them in memory', { time
   }
 
   let held = 0;
-  const mix = await mixTracks(pages, (processor) => (held = Math.max(held, processor.heldBytes())));
+  const mix = await mixTracks(pages, undefined, (processor) => (held = Math.max(held, processor.heldBytes())));
 
   assert.equal(mix.length, (minutes * 60 * 50 + 49) * 960);
   assert.ok(mix.subarray(-50 * 960).some((sample) => Math.abs(sample) > 0.01));
@@ -754,4 +755,21 @@ test('MixedProcessor keeps the end of what a track says before others talk', asy
       `packet ${i} is silent`
     );
   }
+});
+
+test('MixedProcessor decodes simultaneous tracks separately', async () => {
+  const pages: TestPage[] = [1, 2].map((serial) => ({ serial, granulePosition: 0n, payload: opusHeader() }));
+  for (let i = 1; i <= 100; i++) {
+    pages.push({ serial: 1, granulePosition: BigInt(i) * 960n, payload: voicePacket(73) });
+    pages.push({ serial: 2, granulePosition: BigInt(i) * 960n, payload: voicePacket(101) });
+  }
+
+  const mix = await mixTracks(pages);
+  const first = await mixTracks(pages, new Set([2]));
+  const second = await mixTracks(pages, new Set([1]));
+
+  assert.ok(first.some((sample) => Math.abs(sample) > 0.01) && second.some((sample) => Math.abs(sample) > 0.01));
+  const error = mix.reduce((max, sample, i) => Math.max(max, Math.abs(sample - (first[i]! + second[i]!) / 2)), 0);
+  assert.ok(error < 1e-6, `differs by ${error}`);
+  assert.equal(ParserWorker.active, 0);
 });

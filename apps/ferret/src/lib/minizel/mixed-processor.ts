@@ -93,9 +93,9 @@ export class MixedProcessor {
   packetsDecoded = 0;
   pagesReceived = 0;
 
-  // Decoders
-  private opusDecoder: OpusDecoderWebWorker<48000> | null = null;
-  private flacDecoder: FLACDecoderWebWorker | null = null;
+  // Decoders, one per track since packets depend on the ones decoded before them
+  private opusDecoders = new Map<number, OpusDecoderWebWorker<48000>>();
+  private flacDecoders = new Map<number, FLACDecoderWebWorker>();
 
   // MediaBunny output
   private mbOutput: Output | null = null;
@@ -334,7 +334,24 @@ export class MixedProcessor {
     }
   }
 
-  private enqueueCorrectedPackets(type: CraigAudioType, outputs: CorrectedCraigPacket[], mix = true): void {
+  private async getDecoder(serial: number, type: CraigAudioType): Promise<OpusDecoderWebWorker<48000> | FLACDecoderWebWorker> {
+    let decoder = (type === 'opus' ? this.opusDecoders : this.flacDecoders).get(serial);
+    if (!decoder) {
+      if (type === 'opus') this.opusDecoders.set(serial, (decoder = new OpusDecoderWebWorker({ forceStereo: true, sampleRate: 48_000 })));
+      else this.flacDecoders.set(serial, (decoder = new FLACDecoderWebWorker()));
+      await decoder.ready;
+    }
+    return decoder;
+  }
+
+  private async freeDecoders(): Promise<void> {
+    const decoders = [...this.opusDecoders.values(), ...this.flacDecoders.values()];
+    this.opusDecoders.clear();
+    this.flacDecoders.clear();
+    await Promise.all(decoders.map((decoder) => decoder.free()));
+  }
+
+  private enqueueCorrectedPackets(serial: number, type: CraigAudioType, outputs: CorrectedCraigPacket[], mix = true): void {
     const bytes = outputs.reduce((sum, output) => sum + output.payload.byteLength, 0);
     this.undecodedBytes += bytes;
 
@@ -354,12 +371,11 @@ export class MixedProcessor {
         }
 
         this.packetsDecoded++;
-        const decoded = await (type === 'opus' ? this.opusDecoder!.decodeFrame(output.payload) : this.flacDecoder!.decode(output.payload)).catch(
-          (e) => {
-            console.warn('[Minizel] Skipping undecodable packet', e);
-            return null;
-          }
-        );
+        const decoder = await this.getDecoder(serial, type);
+        const decoded = await ('decodeFrame' in decoder ? decoder.decodeFrame(output.payload) : decoder.decode(output.payload)).catch((e) => {
+          console.warn('[Minizel] Skipping undecodable packet', e);
+          return null;
+        });
         if (!decoded?.channelData[0]?.length) continue;
         let channelData = normalizeAudioToStereo(decoded.channelData);
 
@@ -457,7 +473,7 @@ export class MixedProcessor {
     });
     this.streamPositions.set(serial, corrector.position);
 
-    this.enqueueCorrectedPackets(event.type, outputs);
+    this.enqueueCorrectedPackets(serial, event.type, outputs);
   }
 
   /** Get the last packets of tracks that stopped talking, before the mix moves past them */
@@ -469,7 +485,7 @@ export class MixedProcessor {
       if (outputs.length === 0) continue;
       this.streamPositions.set(serial, corrector.position);
       // Mixing has to wait for the other tracks
-      this.enqueueCorrectedPackets(this.streamTypes.get(serial)!, outputs, false);
+      this.enqueueCorrectedPackets(serial, this.streamTypes.get(serial)!, outputs, false);
     }
   }
 
@@ -479,10 +495,6 @@ export class MixedProcessor {
   }
 
   private async run(): Promise<void> {
-    this.opusDecoder = new OpusDecoderWebWorker({ forceStereo: true, sampleRate: 48_000 });
-    this.flacDecoder = new FLACDecoderWebWorker();
-    await Promise.all([this.opusDecoder.ready, this.flacDecoder.ready]);
-
     const canDo = await canEncodeAudio(this.format === 'wav' ? 'pcm-f32' : this.format, {
       numberOfChannels: 2,
       sampleRate: 48_000
@@ -539,7 +551,7 @@ export class MixedProcessor {
       console.debug(`[Minizel] Worker done. Pages: ${this.pagesReceived}, Streams: ${this.streamTypes.size}`);
 
       for (const [serial, corrector] of this.correctors) {
-        this.enqueueCorrectedPackets(this.streamTypes.get(serial)!, corrector.finish(), false);
+        this.enqueueCorrectedPackets(serial, this.streamTypes.get(serial)!, corrector.finish(), false);
         this.streamPositions.set(serial, corrector.position);
       }
 
@@ -549,10 +561,7 @@ export class MixedProcessor {
 
       console.debug(`[Minizel] Decoding done. Packets decoded: ${this.packetsDecoded}, Mix cache size: ${this.mixCache.length}`);
 
-      await this.opusDecoder?.free();
-      this.opusDecoder = null;
-      await this.flacDecoder?.free();
-      this.flacDecoder = null;
+      await this.freeDecoders();
 
       // Process remaining packets
       const cacheBeforeFinalize = this.mixCache.length;
@@ -589,10 +598,7 @@ export class MixedProcessor {
       try {
         await this.mbOutput?.cancel();
       } catch {}
-      await this.opusDecoder?.free();
-      this.opusDecoder = null;
-      await this.flacDecoder?.free();
-      this.flacDecoder = null;
+      await this.freeDecoders();
       throw e;
     }
   }
