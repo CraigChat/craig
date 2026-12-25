@@ -1,5 +1,5 @@
 import { DropboxAuth } from 'dropbox';
-import { google } from 'googleapis';
+import { OAuth2Client } from 'google-auth-library';
 
 import { DROPBOX_CLIENT_SECRET, GOOGLE_CLIENT_SECRET } from '$app/env/private';
 import { PUBLIC_BASE_URL, PUBLIC_DROPBOX_CLIENT_ID, PUBLIC_GOOGLE_CLIENT_ID } from '$app/env/public';
@@ -11,4 +11,4 @@ export const dbxAuth = new DropboxAuth({
   clientSecret: DROPBOX_CLIENT_SECRET
 });
 
-export const googleOAuth2Client = new google.auth.OAuth2(PUBLIC_GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, toRedirectUri('google'));
+export const googleOAuth2Client = new OAuth2Client(PUBLIC_GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, toRedirectUri('google'));

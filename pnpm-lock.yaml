@@ -375,9 +375,9 @@ importers:
       dropbox:
         specifier: ^10.66.0
         version: 10.66.0
-      googleapis:
-        specifier: ^191.0.0
-        version: 191.0.0(supports-color@8.1.1)
+      google-auth-library:
+        specifier: ^11.4.1
+        version: 11.4.1(supports-color@8.1.1)
       ioredis:
         specifier: 'catalog:'
         version: 6.2.0(supports-color@8.1.1)
@@ -711,6 +711,9 @@ importers:
       '@craig/metrics':
         specifier: workspace:*
         version: link:../../packages/metrics
+      '@googleapis/drive':
+        specifier: ^28.0.0
+        version: 28.0.0(supports-color@8.1.1)
       common-tags:
         specifier: 'catalog:'
         version: 1.8.2
@@ -729,9 +732,6 @@ importers:
       fastify:
         specifier: 'catalog:'
         version: 5.12.10
-      googleapis:
-        specifier: ^191.0.0
-        version: 191.0.0(supports-color@8.1.1)
       he:
         specifier: ^2.0.0
         version: 2.0.0
@@ -1589,6 +1589,10 @@ packages:
 
   '@formatjs/intl-localematcher@0.6.2':
     resolution: {integrity: sha512-XOMO2Hupl0wdd172Y06h6kLpBz6Dv+J4okPLl4LPtzbr8f66WbIoy4ev98EBuZ6ZK4h5ydTN6XneT4QVpD7cdA==}
+
+  '@googleapis/drive@28.0.0':
+    resolution: {integrity: sha512-GoQ153rwqsGl6Xc3mqxARVKgJmSusC+AfZdnyasRdjADsvjK6VvEuHHT9uQ/uQxVvlyxk5d4yQ+r+oT4GMBc4A==}
+    engines: {node: '>=22.0.0'}
 
   '@henrygd/queue@1.2.1':
     resolution: {integrity: sha512-7cwj1aGKw/QROMIXBMZYLketKkFmeiEXyGu0EmnRkH4B8jPK/3nyubEAs3NbYpF3svT3qoJuKAR3JBp5mJAmQw==}
@@ -4520,10 +4524,6 @@ packages:
     resolution: {integrity: sha512-IyNrnXE17Xw/Vye1sl+A3e54ecmxzXTY4rmhWEzggLMnzwMaaO7mmRT1fZHtJCBfecvFk/7Oan90Rn5Zr9K4pg==}
     engines: {node: '>=22'}
 
-  googleapis@191.0.0:
-    resolution: {integrity: sha512-Zf0oyCPWJAk3x0BWamOnlwp5BVNIaE2BNlxq0M4wNgCy0F6YbPj+8cl6xc7EdFsf/SKmO52S9Juo9jNahAuI1Q==}
-    engines: {node: '>=22.0.0'}
-
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
     engines: {node: '>= 0.4'}
@@ -6747,6 +6747,12 @@ snapshots:
   '@formatjs/intl-localematcher@0.6.2':
     dependencies:
       tslib: 2.8.1
+
+  '@googleapis/drive@28.0.0(supports-color@8.1.1)':
+    dependencies:
+      googleapis-common: 9.4.2(supports-color@8.1.1)
+    transitivePeerDependencies:
+      - supports-color
 
   '@henrygd/queue@1.2.1': {}
 
@@ -9556,13 +9562,6 @@ snapshots:
       google-logging-utils: 2.4.0
       qs: 6.17.2
       url-template: 2.0.8
-    transitivePeerDependencies:
-      - supports-color
-
-  googleapis@191.0.0(supports-color@8.1.1):
-    dependencies:
-      google-auth-library: 11.4.1(supports-color@8.1.1)
-      googleapis-common: 9.4.2(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
 
