@@ -79,6 +79,7 @@ model Recording {
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, clientId, createdAt(sort: Desc)])
+  @@index([userId, clientId, expiresAt])
   @@index([clientId, shardId, endedAt])
 }
 
