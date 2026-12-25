@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 
 import { db, decryptTokens, encryptTokens, type GoogleDriveUser } from '@craig/db';
 import { RecordingInfo } from '@craig/types/recording';
-import { type drive_v3, google } from 'googleapis';
+import { auth, drive as createDrive, type drive_v3 } from '@googleapis/drive';
 
 import { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } from '../../util/config.js';
 import { getRecordingDescription, UploadError } from '../../util/index.js';
@@ -34,7 +34,7 @@ async function findCraigDirectoryInGoogleDrive(drive: drive_v3.Drive, userId: st
 
 function createOAuthClient({ id, token, refreshToken }: GoogleDriveUser) {
   const driveUser = decryptTokens('GoogleDriveUser', id, { token, refreshToken });
-  const oAuth2Client = new google.auth.OAuth2(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
+  const oAuth2Client = new auth.OAuth2(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
 
   oAuth2Client.setCredentials({
     access_token: driveUser.token,
@@ -64,7 +64,7 @@ export async function googlePreflight(userId: string) {
   const driveUser = await db.selectFrom('GoogleDriveUser').selectAll().where('id', '=', userId).executeTakeFirst();
   if (!driveUser) return false;
   const oAuth2Client = createOAuthClient(driveUser);
-  const drive = google.drive({ version: 'v3', auth: oAuth2Client });
+  const drive = createDrive({ version: 'v3', auth: oAuth2Client });
 
   const folderId = await findCraigDirectoryInGoogleDrive(drive, userId);
   if (!folderId) return false;
@@ -77,7 +77,7 @@ export async function googleUpload(job: Job, info: RecordingInfo, fileName: stri
   const driveUser = await db.selectFrom('GoogleDriveUser').selectAll().where('id', '=', userId).executeTakeFirst();
   if (!driveUser) return;
   const oAuth2Client = createOAuthClient(driveUser);
-  const drive = google.drive({ version: 'v3', auth: oAuth2Client });
+  const drive = createDrive({ version: 'v3', auth: oAuth2Client });
 
   const folderId =
     job.postTaskOptions?.uploadFolderId || job.postTaskOptions?.googleFolderId || (await findCraigDirectoryInGoogleDrive(drive, userId));
