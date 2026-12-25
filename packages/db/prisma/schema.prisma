@@ -77,7 +77,6 @@ model Recording {
   errored      Boolean   @default(false)
   expiresAt    DateTime  @db.Timestamptz(6)
 
-  @@index([userId, createdAt(sort: Desc)])
   @@index([userId, clientId, createdAt(sort: Desc)])
   @@index([userId, clientId, expiresAt])
   @@index([clientId, shardId, endedAt])
