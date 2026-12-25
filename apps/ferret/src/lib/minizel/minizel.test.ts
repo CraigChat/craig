@@ -719,3 +719,19 @@ test('MixedProcessor mixes long silences without holding them in memory', { time
   assert.ok(mix.subarray(-50 * 960).some((sample) => Math.abs(sample) > 0.01));
   assert.ok(held < HIGH_WATERMARK, `held ${held}`);
 });
+
+test('MinizelProcessor keeps downloading when many tracks have partly filled chunks', { timeout: 20_000 }, async () => {
+  // Together these are over the low watermark, but none of them are enough for a write
+  const input: TestPage[] = [];
+  for (let serial = 1; serial <= 160; serial++) input.push({ serial, granulePosition: 0n, payload: opusHeader() });
+  for (let i = 1; i <= 300; i++) {
+    for (let serial = 1; serial <= 160; serial++) {
+      input.push({ serial, granulePosition: BigInt(i) * 960n, payload: new Uint8Array(1_000).fill(0xf8) });
+    }
+  }
+  const { processor, files } = await exportTracks(new Uint8Array(Buffer.concat(buildPages(input))), 'ogg', { chunkSize: 32_000_000 });
+
+  assert.equal(files.size, 160);
+  assert.ok([...files.values()].every((file) => file.length > 300_000));
+  assert.equal(processor.totalQueuedBytes(), 0);
+});

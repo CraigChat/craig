@@ -117,6 +117,8 @@ export class MinizelProcessor {
   private queuedBytes = new Map<number, number>();
   /** Sum of queuedBytes, it's read too often to add them up every time */
   private totalQueued = 0;
+  /** The part of it in chunks that aren't full yet, which stays until there are more pages */
+  private cachedBytes = 0;
 
   // Decoders
   private opusDecoders = new Map<number, OpusDecoderWebWorker<48000>>();
@@ -153,6 +155,11 @@ export class MinizelProcessor {
   /** Get total bytes queued in memory */
   totalQueuedBytes(): number {
     return this.outstandingNetworkBytes + this.totalQueued;
+  }
+
+  /** Bytes that get processed without downloading more. Pausing for the others would wait forever. */
+  private drainableBytes(): number {
+    return this.totalQueuedBytes() - this.cachedBytes;
   }
 
   /** Get all bytes held in memory. Unlike totalQueuedBytes, this has the bytes that can't be processed until there's room for them. */
@@ -207,7 +214,7 @@ export class MinizelProcessor {
   }
 
   private checkResume(): void {
-    if (this.readerPaused && this.totalQueuedBytes() <= LOW_WATERMARK) {
+    if (this.readerPaused && this.drainableBytes() <= LOW_WATERMARK) {
       this.readerPaused = false;
       if (this.readerPausedResolve) {
         const r = this.readerPausedResolve;
@@ -349,6 +356,7 @@ export class MinizelProcessor {
     const full = this.writerCache.get(serial);
     if (full && full.length + size > full.view.byteLength) {
       this.writerCache.delete(serial);
+      this.cachedBytes -= full.length;
       this.enqueue(queue, () => this.writeCache(serial, full));
     }
 
@@ -359,6 +367,7 @@ export class MinizelProcessor {
     }
     writePage(cache.view, cache.length, page);
     cache.length += size;
+    this.cachedBytes += size;
     this.addQueuedBytes(serial, size);
   }
 
@@ -596,7 +605,7 @@ export class MinizelProcessor {
             this.onProgress?.();
 
             // Backpressure
-            if (this.totalQueuedBytes() > HIGH_WATERMARK) {
+            if (this.drainableBytes() > HIGH_WATERMARK) {
               this.readerPaused = true;
               await new Promise<void>((resolve) => (this.readerPausedResolve = resolve));
             }
