@@ -113,7 +113,11 @@ export async function refreshDeviceCapabilities() {
   const tempStorage = await canUseTempStorage();
   device.update((d) => ({
     ...d,
-    capabilities: { ...d.capabilities, tempStorage, minizel: d.capabilities.minizel || tempStorage }
+    capabilities: {
+      ...d.capabilities,
+      tempStorage,
+      minizel: d.capabilities.showSaveFilePicker || d.capabilities.showDirectoryPicker || tempStorage
+    }
   }));
 }
 

@@ -209,8 +209,7 @@ export class MinizelProcessor {
   }
 
   private checkResume(): void {
-    const totalQueued = this.totalQueuedBytes();
-    if (this.readerPaused && totalQueued <= LOW_WATERMARK) {
+    if (this.readerPaused && this.totalQueuedBytes() <= LOW_WATERMARK) {
       this.readerPaused = false;
       if (this.readerPausedResolve) {
         const r = this.readerPausedResolve;
@@ -227,8 +226,9 @@ export class MinizelProcessor {
         await writer.write({ type: 'write', position: chunk.position, data: chunk.data as BufferSource });
         onWrite?.(chunk.position, chunk.data.byteLength);
       },
-      async close() {
-        await writer.close();
+      // Mediabunny also closes the stream when cancelling, which would save the partial file
+      close: async () => {
+        await (this.failure ? writer.abort() : writer.close());
       },
       async abort() {
         await writer.abort();

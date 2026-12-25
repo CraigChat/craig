@@ -185,8 +185,6 @@
     console.log(`Native ${format} encoding not supported, registering MediaBunny encoder`);
     if (format === 'flac') registerFlacEncoder();
     else {
-      // Around 1 MB, so only load it when it's needed. This is pinned to 1.64.0 since newer versions use an FFmpeg build that
-      // can hang forever on some audio: https://code.ffmpeg.org/FFmpeg/FFmpeg/issues/26844
       const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
       registerAacEncoder();
     }

@@ -432,3 +432,16 @@ test('MixedProcessor counts audio waiting to be encoded and resumes once it drai
   assert.equal(processor.heldBytes(), 1_000);
   assert.equal(resumed, true);
 });
+
+test('processors discard partial files when their output is closed after failing', async () => {
+  for (const failed of [false, true]) {
+    const calls: string[] = [];
+    const writer = { write: async () => {}, close: async () => calls.push('close'), abort: async () => calls.push('abort') };
+    const multi = new MinizelProcessor({ reader: { cancel: async () => {} } as any, directoryHandle: null!, format: 'wav' }) as any;
+    const mixed = new MixedProcessor({ reader: { cancel: async () => {} } as any, fileHandle: null!, format: 'wav' }) as any;
+    const targets = [await multi.fileHandleToStreamTarget({ createWritable: async () => writer }), await mixed.createStreamTarget(writer)];
+    if (failed) for (const processor of [multi, mixed]) processor.abort();
+    for (const target of targets) await target._writable.close();
+    assert.deepEqual(calls, failed ? ['abort', 'abort'] : ['close', 'close']);
+  }
+});
