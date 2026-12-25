@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 
 import { convertToTimemark } from '@craig/common';
+import { readRecordingUsers } from '@craig/common/recordingUsers';
 import type { RecordingEvent, RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
 
 export async function getRecordingInfo(recFileBase: string, includeAvatars = true) {
@@ -16,12 +17,7 @@ export async function getRecordingInfo(recFileBase: string, includeAvatars = tru
 }
 
 export async function getRecordingUsers(recFileBase: string, includeAvatars = true) {
-  const data = await fs.readFile(`${recFileBase}.users`, { encoding: 'utf8' });
-  const userRecord = JSON.parse(`{${data}}`) as Record<number, RecordingUser>;
-  return Object.entries(userRecord)
-    .map(([i, user]) => ({ ...user, track: parseInt(i) }))
-    .filter((u) => u.track !== 0)
-    .map((u) => (includeAvatars ? u : { ...u, avatar: undefined }));
+  return readRecordingUsers(`${recFileBase}.users`, { withAvatars: includeAvatars });
 }
 
 export async function getInfoText(id: string, info: RecordingInfo, users: RecordingUser[], notes?: RecordingNote[]) {
