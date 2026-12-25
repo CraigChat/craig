@@ -15,7 +15,8 @@ import {
 import { OpusDecoderWebWorker } from 'opus-decoder';
 
 import { type CorrectedCraigPacket, type CraigAudioType, CraigOggState, CraigTrackCorrector, normalizeAudioToStereo } from './craig';
-import type { PageMeta, WorkerMessage } from './oggParser.worker';
+import { readPages, type ReceivedPage } from './ogg';
+import type { WorkerMessage } from './oggParser.worker';
 import { CHUNK_SIZE, HIGH_WATERMARK, LOW_WATERMARK, type MinizelFormat, MIX_BUFFER_SECONDS, MIX_STEP, SAMPLE_RATE, splitChunk } from './util';
 
 type MixFormat = Exclude<MinizelFormat, 'ogg'>;
@@ -393,57 +394,12 @@ export class MixedProcessor {
   private onWorkerMessage(msg: WorkerMessage): void {
     if (this.failure) return;
 
-    if (msg.type === 'page') {
-      this.pagesReceived++;
-      const pageBuf = new Uint8Array(msg.page);
-      const meta: PageMeta = msg.meta;
-      const serial = meta.serial;
-
-      const pageSegments = pageBuf[26]!;
-      const headerTotalLen = 27 + pageSegments;
-      // Copy payload to avoid issues with transferred buffer
-      const payload = pageBuf.slice(headerTotalLen);
-      const granulePosition = BigInt(meta.granulePosition);
-      const event = this.craigState.acceptPage({
-        serial,
-        granulePosition,
-        headerType: meta.headerType,
-        pageSequenceNumber: meta.pageSequenceNumber,
-        payload
-      });
-      if (!event) return;
-
-      if (event.kind === 'meta' || event.kind === 'note') {
-        this.checkResume();
-        return;
+    if (msg.type === 'pages') {
+      for (const page of readPages(msg.buffer, msg.pages)) {
+        if (this.failure) return;
+        this.acceptPage(page);
       }
-
-      if (event.kind === 'audio-header') {
-        this.streamTypes.set(serial, event.type);
-        if (event.flacRate) this.streamFlacRates.set(serial, event.flacRate);
-        if (!this.isTrackExcluded(serial) && !this.correctors.has(serial)) {
-          this.correctors.set(serial, new CraigTrackCorrector({ type: event.type, flacRate: event.flacRate }));
-        }
-        return;
-      }
-
-      if (this.isTrackExcluded(serial)) {
-        this.checkResume();
-        return;
-      }
-
-      const corrector = this.correctors.get(serial) ?? new CraigTrackCorrector({ type: event.type, flacRate: event.flacRate });
-      this.correctors.set(serial, corrector);
-
-      const outputs = corrector.acceptPacket({
-        granulePosition: event.inputGranulePosition,
-        payload: event.payload,
-        framesInPacket: event.framesInPacket,
-        frameSize: event.frameSize
-      });
-      this.streamPositions.set(serial, corrector.position);
-
-      this.enqueueCorrectedPackets(event.type, outputs);
+      this.checkResume();
     } else if (msg.type === 'consumed') {
       this.outstandingNetworkBytes = Math.max(0, this.outstandingNetworkBytes - (msg.consumed ?? 0));
       this.checkResume();
@@ -452,6 +408,39 @@ export class MixedProcessor {
     } else if (msg.type === 'done') {
       this._workerDone?.();
     }
+  }
+
+  private acceptPage(page: ReceivedPage): void {
+    this.pagesReceived++;
+    const serial = page.serial;
+    const event = this.craigState.acceptPage(page);
+    if (!event) return;
+
+    if (event.kind === 'meta' || event.kind === 'note') return;
+
+    if (event.kind === 'audio-header') {
+      this.streamTypes.set(serial, event.type);
+      if (event.flacRate) this.streamFlacRates.set(serial, event.flacRate);
+      if (!this.isTrackExcluded(serial) && !this.correctors.has(serial)) {
+        this.correctors.set(serial, new CraigTrackCorrector({ type: event.type, flacRate: event.flacRate }));
+      }
+      return;
+    }
+
+    if (this.isTrackExcluded(serial)) return;
+
+    const corrector = this.correctors.get(serial) ?? new CraigTrackCorrector({ type: event.type, flacRate: event.flacRate });
+    this.correctors.set(serial, corrector);
+
+    const outputs = corrector.acceptPacket({
+      granulePosition: event.inputGranulePosition,
+      payload: event.payload,
+      framesInPacket: event.framesInPacket,
+      frameSize: event.frameSize
+    });
+    this.streamPositions.set(serial, corrector.position);
+
+    this.enqueueCorrectedPackets(event.type, outputs);
   }
 
   start(): Promise<void> {

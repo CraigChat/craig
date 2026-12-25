@@ -2,35 +2,27 @@ import { OggPageParser } from './ogg';
 
 type InMsg = { type: 'chunk'; chunk: ArrayBuffer } | { type: 'end' };
 
-export type PageMeta = {
-  serial: number;
-  granulePosition: string; // bigint serialized as string
-  pageSequenceNumber: number;
-  headerType: number;
-  payloadLength: number;
-};
-
 export type WorkerMessage =
-  | { type: 'page'; page: ArrayBuffer; meta: PageMeta }
+  /** Every page of a chunk, as pairs of an offset and length in the buffer */
+  | { type: 'pages'; buffer: ArrayBuffer; pages: Uint32Array }
   | { type: 'consumed'; consumed: number }
   | { type: 'error'; message: string }
   | { type: 'done' };
 
 const parser = new OggPageParser();
 
-/** Post every full page back to the main thread, transferring its buffer to avoid copies */
+/** Post the full pages back to the main thread at once, a message per page takes longer than parsing it */
 function processChunk(chunk: Uint8Array): void {
+  let buffer: ArrayBufferLike | undefined;
+  const ranges: number[] = [];
   const consumed = parser.push(chunk, (page) => {
-    const view = new DataView(page.buffer, page.byteOffset, page.byteLength);
-    const meta: PageMeta = {
-      serial: view.getUint32(14, true),
-      granulePosition: view.getBigUint64(6, true).toString(),
-      pageSequenceNumber: view.getUint32(18, true),
-      headerType: page[5]!,
-      payloadLength: page.length - 27 - page[26]!
-    };
-    self.postMessage({ type: 'page', page: page.buffer, meta }, { transfer: [page.buffer] });
+    buffer = page.buffer;
+    ranges.push(page.byteOffset, page.byteLength);
   });
+  if (buffer) {
+    const pages = new Uint32Array(ranges);
+    self.postMessage({ type: 'pages', buffer, pages }, { transfer: [buffer as ArrayBuffer, pages.buffer] });
+  }
   if (consumed > 0) self.postMessage({ type: 'consumed', consumed });
 }
 
