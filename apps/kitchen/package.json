@@ -12,6 +12,7 @@
     "build": "rimraf dist && tsc",
     "build-cook": "./scripts/build_cook.sh",
     "dev": "dotenv -e ../../.env -e .env -c -- tsx src/index",
+    "test:upload": "tsx --test src/jobs/upload/dropbox.test.ts",
     "lint": "eslint .",
     "format": "eslint . --fix"
   },
