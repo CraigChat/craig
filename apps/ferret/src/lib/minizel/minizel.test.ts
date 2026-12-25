@@ -181,7 +181,7 @@ async function mixTracks(pages: TestPage[], onProgress?: (processor: MixedProces
 }
 
 /** An Opus packet with a sound */
-const voicePacket = () => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * 73) & 0xff));
+const voicePacket = (seed = 73) => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * seed) & 0xff));
 
 test('parseCraigPayload strips VAD header and detects Opus headers', () => {
   const parsed = parseCraigPayload(withVad(opusHeader(1)), undefined);
@@ -734,4 +734,24 @@ test('MinizelProcessor keeps downloading when many tracks have partly filled chu
   assert.equal(files.size, 160);
   assert.ok([...files.values()].every((file) => file.length > 300_000));
   assert.equal(processor.totalQueuedBytes(), 0);
+});
+
+test('MixedProcessor keeps the end of what a track says before others talk', async () => {
+  const pages: TestPage[] = [1, 2].map((serial) => ({ serial, granulePosition: 0n, payload: opusHeader() }));
+  for (let i = 1; i <= 1_000; i++) {
+    // Taking turns, 5 seconds each
+    const serial = Math.floor((i - 1) / 250) % 2 === 0 ? 1 : 2;
+    pages.push({ serial, granulePosition: BigInt(i) * 960n, payload: voicePacket() });
+  }
+
+  const mix = await mixTracks(pages);
+
+  assert.equal(mix.length, 1_000 * 960);
+  for (let i = 0; i < 1_000; i++) {
+    const packet = mix.subarray(i * 960, (i + 1) * 960);
+    assert.ok(
+      packet.some((sample) => Math.abs(sample) > 0.01),
+      `packet ${i} is silent`
+    );
+  }
 });

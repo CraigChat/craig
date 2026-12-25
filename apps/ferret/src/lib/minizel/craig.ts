@@ -287,6 +287,12 @@ export class CraigTrackCorrector {
     return this.drainPackets((candidate) => candidate.granulePosition <= boundary);
   }
 
+  /** Get the packets that are too old to be reordered at this position, for when the track itself has no newer packets */
+  release(position: bigint): CorrectedCraigPacket[] {
+    if (this.pending.length === 0) return [];
+    return this.drainPackets((candidate) => candidate.granulePosition <= position - CORRECTION_HORIZON);
+  }
+
   finish(): CorrectedCraigPacket[] {
     if (this.finished) return [];
     this.finished = true;

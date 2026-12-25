@@ -77,6 +77,8 @@ export class MixedProcessor {
   private craigState = new CraigOggState();
   private correctors = new Map<number, CraigTrackCorrector>();
   private streamPositions = new Map<number, bigint>();
+  /** Position of the newest packet out of all tracks */
+  private newestPosition = 0n;
 
   // Stats
   outstandingNetworkBytes = 0;
@@ -332,7 +334,7 @@ export class MixedProcessor {
     }
   }
 
-  private enqueueCorrectedPackets(type: CraigAudioType, outputs: CorrectedCraigPacket[]): void {
+  private enqueueCorrectedPackets(type: CraigAudioType, outputs: CorrectedCraigPacket[], mix = true): void {
     const bytes = outputs.reduce((sum, output) => sum + output.payload.byteLength, 0);
     this.undecodedBytes += bytes;
 
@@ -371,7 +373,7 @@ export class MixedProcessor {
         });
       }
 
-      await this.processMix();
+      if (mix) await this.processMix();
       this.onProgress?.();
       this.checkResume();
     };
@@ -442,6 +444,8 @@ export class MixedProcessor {
 
     if (this.isTrackExcluded(serial)) return;
 
+    this.releasePackets(event.inputGranulePosition);
+
     const corrector = this.correctors.get(serial) ?? new CraigTrackCorrector({ type: event.type, flacRate: event.flacRate });
     this.correctors.set(serial, corrector);
 
@@ -454,6 +458,19 @@ export class MixedProcessor {
     this.streamPositions.set(serial, corrector.position);
 
     this.enqueueCorrectedPackets(event.type, outputs);
+  }
+
+  /** Get the last packets of tracks that stopped talking, before the mix moves past them */
+  private releasePackets(position: bigint): void {
+    if (position <= this.newestPosition) return;
+    this.newestPosition = position;
+    for (const [serial, corrector] of this.correctors) {
+      const outputs = corrector.release(position);
+      if (outputs.length === 0) continue;
+      this.streamPositions.set(serial, corrector.position);
+      // Mixing has to wait for the other tracks
+      this.enqueueCorrectedPackets(this.streamTypes.get(serial)!, outputs, false);
+    }
   }
 
   start(): Promise<void> {
@@ -522,7 +539,7 @@ export class MixedProcessor {
       console.debug(`[Minizel] Worker done. Pages: ${this.pagesReceived}, Streams: ${this.streamTypes.size}`);
 
       for (const [serial, corrector] of this.correctors) {
-        this.enqueueCorrectedPackets(this.streamTypes.get(serial)!, corrector.finish());
+        this.enqueueCorrectedPackets(this.streamTypes.get(serial)!, corrector.finish(), false);
         this.streamPositions.set(serial, corrector.position);
       }
 
