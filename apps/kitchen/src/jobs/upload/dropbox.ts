@@ -52,7 +52,7 @@ export async function dropboxPreflight(userId: string) {
   return true;
 }
 
-async function uploadInChunks(dbx: Dropbox, filePath: string, fileSize: number, commit: files.CommitInfo) {
+async function uploadInChunks(dbx: Dropbox, filePath: string, fileSize: number, commit: files.CommitInfo, signal: AbortSignal) {
   let sessionId = '';
   let offset = 0;
 
@@ -62,12 +62,12 @@ async function uploadInChunks(dbx: Dropbox, filePath: string, fileSize: number, 
     offset += chunk.length;
 
     if (!sessionId) {
-      const response = await dbx.filesUploadSessionStart({ close: false, contents: chunk });
+      const response = await dbx.filesUploadSessionStart({ close: false, contents: chunk }, { signal });
       sessionId = response.result.session_id;
     } else if (offset < fileSize) {
-      await dbx.filesUploadSessionAppendV2({ cursor, close: false, contents: chunk });
+      await dbx.filesUploadSessionAppendV2({ cursor, close: false, contents: chunk }, { signal });
     } else {
-      return await dbx.filesUploadSessionFinish({ cursor, commit, contents: chunk });
+      return await dbx.filesUploadSessionFinish({ cursor, commit, contents: chunk }, { signal });
     }
   }
 
@@ -91,15 +91,16 @@ export async function dropboxUpload(job: Job, info: RecordingInfo, fileName: str
 
   const dbx = new Dropbox({ auth });
 
+  const { signal } = job.abortController;
   const ext = job.getExtension();
   const fileSize = (await stat(job.outputFile)).size;
   const commit: files.CommitInfo = { path: `/${fileName}.${ext}`, autorename: true };
   let file: DropboxResponse<files.FileMetadata>;
   if (fileSize < DROPBOX_UPLOAD_FILE_SIZE_LIMIT) {
-    file = await dbx.filesUpload({ ...commit, contents: createReadStream(job.outputFile) });
+    file = await dbx.filesUpload({ ...commit, contents: createReadStream(job.outputFile) }, { signal });
   } else {
     try {
-      file = await uploadInChunks(dbx, job.outputFile, fileSize, commit);
+      file = await uploadInChunks(dbx, job.outputFile, fileSize, commit, signal);
     } catch (e) {
       logger.error(`Error in dropbox upload for recording ${job.recordingId} for user ${userId}`, e);
       throw e;

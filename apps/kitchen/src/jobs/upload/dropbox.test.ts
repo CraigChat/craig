@@ -50,6 +50,7 @@ test.beforeEach((context) => {
     if (url.includes('/oauth2/token')) return Response.json({ access_token: 'token', expires_in: 14400 });
 
     const route = url.split('/2/files/')[1];
+    init.signal?.throwIfAborted();
     const arg = JSON.parse(init.headers['Dropbox-API-Arg']);
     const override = await onRequest(requests.length);
     let size = 0;
@@ -148,6 +149,17 @@ test('stops and closes the file when a request fails', async () => {
     if (index === 2) return Response.json({ error_summary: 'too_many_requests/' }, { status: 429, headers: { 'Retry-After': '1' } });
   };
   await assert.rejects(dropboxUpload(createJob(filePath), {} as any, 'name'), { name: 'DropboxResponseError', status: 429 });
+  assert.equal(requests.length, 3);
+  assert.equal(await isOpen(filePath), false);
+});
+
+test('stops without committing when the job is cancelled', async () => {
+  const filePath = await createFile(LIMIT);
+  const job = createJob(filePath);
+  onRequest = (index) => {
+    if (index === 2) job.abortController.abort('CANCELLED');
+  };
+  await assert.rejects(dropboxUpload(job, {} as any, 'name'), (e) => e === 'CANCELLED');
   assert.equal(requests.length, 3);
   assert.equal(await isOpen(filePath), false);
 });
