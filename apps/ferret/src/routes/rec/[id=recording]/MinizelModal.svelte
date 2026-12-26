@@ -18,12 +18,18 @@
   import RecordingUserChip from '$components/RecordingUserChip.svelte';
   import { loadingIcon } from '$lib/icons';
   import {
+    checksumFiles,
     convertToTimemark,
     createResilientStream,
+    createZip,
+    downloadUrl,
     formatBytes,
+    listFiles,
     type MinizelFormat,
     MinizelProcessor,
     MixedProcessor,
+    removeStaleRuns,
+    TempRun,
     type TrackStats
   } from '$lib/minizel';
   import { recordingApiUrl } from '$lib/util';
@@ -41,12 +47,17 @@
 
   let { format, mix = false, onclose, onprocessingchange }: Props = $props();
 
-  type ProcessState = 'idle' | 'selecting' | 'downloading' | 'processing' | 'complete' | 'error';
+  let mixFileName = $derived(`craig-${recording.id}-mix.${format}`);
+
+  type ProcessState = 'idle' | 'selecting' | 'downloading' | 'processing' | 'packaging' | 'complete' | 'error';
 
   let processState = $state<ProcessState>('idle');
   let errorMessage = $state('');
   let processor: MinizelProcessor | MixedProcessor | null = $state(null);
   let abortController: AbortController | null = $state(null);
+
+  let tempRun: TempRun | null = null;
+  let download: { url: string; fileName: string } | null = $state(null);
   let iconElem: HTMLLinkElement | undefined = $state();
 
   // Stats
@@ -58,17 +69,18 @@
   let bytesWritten = $state(0);
   let trackStats: TrackStats[] = $state([]);
   let mixPosition = $state(0);
+  let packagedBytes = $state(0);
 
   // UI update throttling
   const UI_UPDATE_INTERVAL_MS = 200;
   const SPEED_SAMPLE_INTERVAL_MS = 1000;
   let lastUIUpdateTime = $state(0);
-  let lastSpeedSampleTime = $state(0);
+  let lastSpeedSample = { time: 0, downloaded: 0, written: 0 };
   let currentDownloadSpeed = $state(0);
   let currentWriteSpeed = $state(0);
 
   // Track if we're in a state where modal shouldn't be closed
-  let isProcessing = $derived(processState === 'downloading' || processState === 'processing');
+  let isProcessing = $derived(processState === 'downloading' || processState === 'processing' || processState === 'packaging');
 
   // Notify parent of processing state changes
   $effect(() => {
@@ -79,7 +91,11 @@
   // Stops when processing completes or encounters an error
   $effect(() => {
     if (startTime !== 0 && processState !== 'complete' && processState !== 'error') {
-      const interval = setInterval(() => (elapsedMs = Math.max(0, performance.now() - startTime)), 500);
+      const interval = setInterval(() => {
+        elapsedMs = Math.max(0, performance.now() - startTime);
+        // Processing can go a while without reporting progress
+        updateStats();
+      }, 500);
       return () => clearInterval(interval);
     } else if (startTime !== 0 && (processState === 'complete' || processState === 'error')) {
       // Update one final time when process ends
@@ -98,6 +114,10 @@
 
   // Download progress percentage
   let downloadProgress = $derived(totalBytes > 0 ? Math.min(100, (downloadedBytes / totalBytes) * 100) : 0);
+
+  let progress = $derived(
+    processState === 'packaging' ? (bytesWritten > 0 ? Math.min(100, (packagedBytes / bytesWritten) * 100) : 0) : downloadProgress
+  );
 
   // Format speed as MB/s
   function formatSpeed(bytesPerSec: number): string {
@@ -123,26 +143,23 @@
     if (!force && now - lastUIUpdateTime < UI_UPDATE_INTERVAL_MS) return;
     lastUIUpdateTime = now;
 
-    const prevDownloaded = downloadedBytes;
-    const prevWritten = bytesWritten;
     downloadedBytes = processor.downloadedBytes;
 
+    heldBytes = processor.heldBytes();
     if (processor instanceof MinizelProcessor) {
-      heldBytes = processor.totalQueuedBytes();
       trackStats = processor.getTrackStats();
       bytesWritten = Array.from(processor.bytesWritten.values()).reduce((a, b) => a + b, 0);
     } else {
-      heldBytes = processor.estimatedQueuedBytes();
       bytesWritten = processor.bytesWritten;
       mixPosition = processor.currentMixPosition;
     }
 
     // Calculate speed (less frequently than UI updates)
-    if (now - lastSpeedSampleTime >= SPEED_SAMPLE_INTERVAL_MS) {
-      const timeDelta = (now - lastSpeedSampleTime) / 1000;
-      currentDownloadSpeed = timeDelta > 0 ? (downloadedBytes - prevDownloaded) / timeDelta : 0;
-      currentWriteSpeed = timeDelta > 0 ? (bytesWritten - prevWritten) / timeDelta : 0;
-      lastSpeedSampleTime = now;
+    if (now - lastSpeedSample.time >= SPEED_SAMPLE_INTERVAL_MS) {
+      const timeDelta = (now - lastSpeedSample.time) / 1000;
+      currentDownloadSpeed = (downloadedBytes - lastSpeedSample.downloaded) / timeDelta;
+      currentWriteSpeed = (bytesWritten - lastSpeedSample.written) / timeDelta;
+      lastSpeedSample = { time: now, downloaded: downloadedBytes, written: bytesWritten };
     }
 
     // Transition to processing state when download complete
@@ -161,51 +178,81 @@
     if (user) trackUsers.set(serial, user);
   }
 
-  let flacPolyfillRegistered = false;
-  async function ensureFlacSupport() {
-    if (format !== 'flac' || flacPolyfillRegistered) return;
+  async function ensureEncoder() {
+    if (format !== 'flac' && format !== 'aac') return;
+    if (await canEncodeAudio(format, { numberOfChannels: 2, sampleRate: 48_000 })) return;
 
-    const canEncode = await canEncodeAudio('flac', {
-      numberOfChannels: 2,
-      sampleRate: 48000
-    });
-
-    if (!canEncode) {
-      console.log('Native FLAC encoding not supported, registering MediaBunny FLAC encoder');
-      registerFlacEncoder();
-      flacPolyfillRegistered = true;
+    console.log(`Native ${format} encoding not supported, registering MediaBunny encoder`);
+    if (format === 'flac') registerFlacEncoder();
+    else {
+      const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
+      registerAacEncoder();
     }
   }
 
+  function getErrorMessage(e: unknown): string {
+    if (e instanceof Error && e.name === 'QuotaExceededError') return $t('download.minizel.error_no_space');
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  async function prepareDownload(run: TempRun, signal: AbortSignal) {
+    const files = await listFiles(run.directory);
+    if (files.length === 0) throw new Error('No audio files were created');
+
+    let blob: Blob = files[0]!;
+    let fileName = files[0]!.name;
+    if (!mix) {
+      packagedBytes = 0;
+      processState = 'packaging';
+      const crcs = await checksumFiles(files, { signal, onProgress: (bytes) => (packagedBytes = bytes) });
+      blob = createZip(files.map((data, i) => ({ name: data.name, data, crc: crcs[i]! })));
+      fileName = `craig-${recording.id}.${format}.zip`;
+    }
+
+    signal.throwIfAborted();
+    download = { url: URL.createObjectURL(blob), fileName };
+  }
+
+  function saveDownload() {
+    if (download) downloadUrl(download.url, download.fileName);
+  }
+
   async function startProcessing() {
-    await ensureFlacSupport();
     processState = 'selecting';
     errorMessage = '';
 
     // Reset stats
     lastUIUpdateTime = 0;
-    lastSpeedSampleTime = performance.now();
     currentDownloadSpeed = 0;
     currentWriteSpeed = 0;
     downloadedBytes = 0;
     bytesWritten = 0;
     totalBytes = 0;
 
+    const controller = new AbortController();
+    abortController = controller;
+
     try {
       // Show file/directory picker
       let directoryHandle: FileSystemDirectoryHandle | null = null;
       let fileHandle: FileSystemFileHandle | null = null;
 
-      if (mix) {
+      if (!(mix ? 'showSaveFilePicker' in window : 'showDirectoryPicker' in window)) {
+        // Write to browser storage, then download the result once done
+        await removeStaleRuns();
+        tempRun = await TempRun.create();
+        controller.signal.throwIfAborted();
+        if (mix) fileHandle = await tempRun.directory.getFileHandle(mixFileName, { create: true });
+        else directoryHandle = tempRun.directory;
+      } else if (mix) {
         // Single file for mix
-        const ext = format === 'aac' ? 'aac' : format === 'flac' ? 'flac' : 'wav';
         fileHandle = await window.showSaveFilePicker({
-          suggestedName: `craig-${recording.id}-mix.${ext}`,
+          suggestedName: mixFileName,
           types: [
             {
               description: `${format.toUpperCase()} Audio`,
               // @ts-ignore
-              accept: { [`audio/${ext}`]: [`.${ext}`] }
+              accept: { [`audio/${format}`]: [`.${format}`] }
             }
           ]
         });
@@ -223,15 +270,18 @@
         }
       }
 
+      await ensureEncoder();
+
+      controller.signal.throwIfAborted();
       processState = 'downloading';
       startTime = performance.now();
+      lastSpeedSample = { time: startTime, downloaded: 0, written: 0 };
 
       // Create resilient stream that auto-retries on connection drops
-      abortController = new AbortController();
       const rawStream = createResilientStream(recordingApiUrl(recording.id, '/raw.dat', { key }), {
         maxRetries: 15,
         retryDelay: 1000,
-        signal: abortController.signal,
+        signal: controller.signal,
         onRetry: (attempt, bytes) => {
           console.log(`Retrying connection #${attempt} at ${formatBytes(bytes)}`);
         },
@@ -263,14 +313,19 @@
       }
 
       updateStats(true); // Force final stats update
+      if (tempRun) await prepareDownload(tempRun, controller.signal);
       processState = 'complete';
+      // The browser may block this if it's been too long since the last interaction, there's a button for that case
+      saveDownload();
     } catch (e) {
+      await tempRun?.remove();
+      tempRun = null;
       if (e instanceof Error && e.name === 'AbortError') {
         processState = 'idle';
         return;
       }
       console.error('Minizel error:', e);
-      errorMessage = e instanceof Error ? e.message : String(e);
+      errorMessage = getErrorMessage(e);
       processState = 'error';
     } finally {
       processor = null;
@@ -286,27 +341,23 @@
     }
   }
 
-  async function handleCancel() {
-    abortController?.abort();
-    abortController = null;
+  function stopProcessing() {
+    if (!abortController || abortController.signal.aborted) return;
+    const current = processor;
+    current?.abort();
+    abortController.abort();
+    if (current && !tempRun) current.cleanup().catch((e) => console.error('Cleanup error:', e));
+  }
 
-    if ((processState === 'processing' || processState === 'downloading') && processor) {
-      processor.abort();
-      try {
-        await processor.cleanup();
-      } catch (e) {
-        console.error('Cleanup error:', e);
-      }
-      processor = null;
-    }
-
+  function handleCancel() {
+    stopProcessing();
     resetFavicon();
     onclose?.();
   }
 
   // Update favicon based on processing state
   $effect(() => {
-    if (iconElem && (processState === 'downloading' || processState === 'processing' || processState === 'complete')) {
+    if (iconElem && (isProcessing || processState === 'complete')) {
       iconElem.type = 'image/png';
       iconElem.href = `/assets/favicons/job-${processState === 'complete' ? 'complete' : 'running'}.png`;
     } else if (iconElem) {
@@ -320,12 +371,8 @@
   });
 
   onDestroy(() => {
-    abortController?.abort();
-    abortController = null;
-    if ((processState === 'processing' || processState === 'downloading') && processor) {
-      processor.abort();
-      processor.cleanup().catch(() => {});
-    }
+    stopProcessing();
+    if (processState === 'complete') tempRun?.release();
     resetFavicon();
   });
 </script>
@@ -386,7 +433,7 @@
       <Icon icon={loadingIcon} class="h-8 w-8 animate-spin text-teal-400" />
       <span class="text-lg">{$t('download.minizel.selecting')}</span>
     </div>
-  {:else if processState === 'downloading' || processState === 'processing'}
+  {:else if isProcessing}
     <div class="flex flex-col gap-3">
       <div class="rounded bg-zinc-800 p-3">
         <div class="text-xs font-medium text-neutral-300">
@@ -411,7 +458,9 @@
             <Icon icon={cogIcon} class="h-6 w-6 animate-spin text-purple-400" />
             <div class="flex-1">
               <div class="text-sm font-medium text-white">{$t('common.processing')}</div>
-              <div class="text-xs text-neutral-400">{$t('download.minizel.processing_desc')}</div>
+              <div class="text-xs text-neutral-400">
+                {$t(processState === 'packaging' ? 'download.minizel.packaging_desc' : 'download.minizel.processing_desc')}
+              </div>
             </div>
           {/if}
           <div class="text-right font-mono text-sm text-neutral-300">
@@ -420,12 +469,12 @@
         </div>
 
         <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-700">
-          {#if totalBytes > 0}
+          {#if totalBytes > 0 || processState === 'packaging'}
             <div
               class="h-full rounded-full transition-all duration-300"
               class:bg-blue-500={processState === 'downloading'}
-              class:bg-purple-500={processState === 'processing'}
-              style="width: {downloadProgress}%"
+              class:bg-purple-500={processState !== 'downloading'}
+              style="width: {progress}%"
             ></div>
           {/if}
         </div>
@@ -499,7 +548,9 @@
     <div class="flex flex-col items-center gap-4 py-4">
       <Icon icon={checkIcon} class="h-12 w-12 text-green-500" />
       <div class="text-center">
-        <p class="text-lg font-medium text-white">{$t('download.minizel.complete_message')}</p>
+        <p class="text-lg font-medium text-white">
+          {$t(download ? 'download.minizel.complete_download_message' : 'download.minizel.complete_message')}
+        </p>
         <p class="text-sm text-neutral-400">
           {$t('download.minizel.complete_stats', {
             values: {
@@ -572,14 +623,19 @@
       <Button primary onclick={startProcessing} disabled={isAllExcluded()}>
         {$t('download.minizel.start')}
       </Button>
-    {:else if processState === 'downloading' || processState === 'processing'}
+    {:else if isProcessing}
       <Button onclick={handleCancel}>
         {$t('download.minizel.cancel')}
       </Button>
     {:else}
-      <Button primary onclick={onclose}>
+      <Button primary={!download} onclick={onclose}>
         {$t('common.close')}
       </Button>
+      {#if download}
+        <Button primary onclick={saveDownload}>
+          {$t('download.minizel.save')}
+        </Button>
+      {/if}
     {/if}
   {/snippet}
 </Modal>

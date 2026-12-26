@@ -557,6 +557,9 @@ importers:
       '@henrygd/queue':
         specifier: ^1.2.1
         version: 1.2.1
+      '@mediabunny/aac-encoder':
+        specifier: ^1.64.0
+        version: 1.64.0(mediabunny@1.66.8)
       '@mediabunny/flac-encoder':
         specifier: ^1.66.8
         version: 1.66.8(mediabunny@1.66.8)
@@ -1845,6 +1848,11 @@ packages:
   '@lukeed/ms@2.0.2':
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
     engines: {node: '>=8'}
+
+  '@mediabunny/aac-encoder@1.64.0':
+    resolution: {integrity: sha512-u9BnYGgDsPw4xjD7YRt285wsz+QR5Cp0Lzi/aZTrZ1FHBqYW4c7uyIFD1NhU+jKOO5IZgXhMOw9Y2IEjyr2k5Q==}
+    peerDependencies:
+      mediabunny: ^1.0.0
 
   '@mediabunny/flac-encoder@1.66.8':
     resolution: {integrity: sha512-/z8J+KjOs+9tHAuHzIa0ZOjhOLSDqJwld3/mwJ30y89lRHKf+UKlqf6npNdmTftSu8Z9EfqByzceXUrrp+6vzw==}
@@ -6947,6 +6955,10 @@ snapshots:
   '@keyv/serialize@1.1.1': {}
 
   '@lukeed/ms@2.0.2': {}
+
+  '@mediabunny/aac-encoder@1.64.0(mediabunny@1.66.8)':
+    dependencies:
+      mediabunny: 1.66.8
 
   '@mediabunny/flac-encoder@1.66.8(mediabunny@1.66.8)':
     dependencies:

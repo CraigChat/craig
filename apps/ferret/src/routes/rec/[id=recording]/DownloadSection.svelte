@@ -11,7 +11,7 @@
   import FormatButton from '$components/FormatButton.svelte';
   import RequiresTier from '$components/RequiresTier.svelte';
   import { device, refreshDeviceCapabilities } from '$lib/device';
-  import type { MinizelFormat } from '$lib/minizel';
+  import { type MinizelFormat, removeStaleRuns } from '$lib/minizel';
   import { jobOpen } from '$lib/recording/data';
   import { audioButtons, type FocusedButton, type SectionButton, transcriptionButtons } from '$lib/recording/sections';
   import type { MinimalRecordingInfo, RecordingPageEmitter } from '$lib/types';
@@ -54,11 +54,15 @@
   function isMinizelButtonAvailable(button: SectionButton) {
     if (!button.minizel) return false;
     if (!$device.capabilities.minizel) return false;
+    if ($device.capabilities.tempStorage) return true;
     if (button.minizel.mix) return $device.capabilities.showSaveFilePicker;
     return $device.capabilities.showDirectoryPicker;
   }
 
-  onMount(() => refreshDeviceCapabilities());
+  onMount(() => {
+    refreshDeviceCapabilities();
+    removeStaleRuns();
+  });
 </script>
 
 {#if noUsers}

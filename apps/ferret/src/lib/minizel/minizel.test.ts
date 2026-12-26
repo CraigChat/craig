@@ -10,11 +10,13 @@ import {
   parseCraigPayload,
   stripVadPacket
 } from './craig';
+import { crc32 } from './crc32';
 import { MixedProcessor } from './mixed-processor';
-import { createPage } from './ogg';
+import { createPage, OggPageParser } from './ogg';
 import { getFramesInPacket, getFrameSize } from './opus';
 import { MinizelProcessor } from './processor';
-import { FLAC, OPUS, SILENT_OPUS } from './util';
+import { FLAC, HIGH_WATERMARK, OPUS, SILENT_OPUS } from './util';
+import { createZip } from './zip';
 
 const text = new TextEncoder();
 const VAD_HEADER = new Uint8Array([0x45, 0x43, 0x56, 0x41, 0x44, 0x44, 0x03, 0x00, 0x00, 0x03, 0x01]);
@@ -50,6 +52,129 @@ function flacHeader(sampleRate = 48_000) {
   out[29] = (sampleRate & 0x0f) << 4;
   return out;
 }
+
+type TestPage = { serial: number; granulePosition: bigint; payload: Uint8Array };
+
+function buildPages(pages: TestPage[], firstSequence = 0) {
+  return pages.map(({ serial, granulePosition, payload }, i) =>
+    createPage({ version: 0, headerType: 0, granulePosition, bitstreamSerialNumber: serial, pageSequenceNumber: firstSequence + i, payload })
+  );
+}
+
+let parserWorkers = 0;
+
+/** Runs the parser worker in this thread, since browser workers don't exist here */
+class ParserWorker extends EventTarget {
+  static active = 0;
+  private listener = this.load();
+
+  private async load() {
+    ParserWorker.active++;
+    let listener!: (event: { data: unknown }) => void;
+    (globalThis as any).self = {
+      addEventListener: (_type: string, added: typeof listener) => (listener = added),
+      postMessage: (message: unknown, options?: StructuredSerializeOptions) => {
+        const data = structuredClone(message, options);
+        setImmediate(() => this.dispatchEvent(Object.assign(new Event('message'), { data })));
+      }
+    };
+    await import(`./oggParser.worker.ts?${parserWorkers++}`);
+    return listener;
+  }
+
+  postMessage(message: unknown, transfer?: Transferable[]) {
+    const data = structuredClone(message, { transfer });
+    void this.listener.then((listener) => listener({ data }));
+  }
+
+  terminate() {
+    ParserWorker.active--;
+  }
+}
+
+/** A directory that keeps files in memory once they're closed */
+function memoryDirectory(options: { write?: () => Promise<void> } = {}) {
+  const files = new Map<string, Uint8Array>();
+  let open = 0;
+  const directory = {
+    getFileHandle: async (name: string, { create = false } = {}) => {
+      if (!files.has(name) && !create) throw new DOMException('Not found', 'NotFoundError');
+      if (!files.has(name)) files.set(name, new Uint8Array(0));
+      return {
+        createWritable: async () => {
+          open++;
+          let position = 0;
+          const writes: [number, Buffer][] = [];
+          return {
+            write: async (chunk: Uint8Array | { position: number; data: Uint8Array }) => {
+              await options.write?.();
+              if (!(chunk instanceof Uint8Array)) position = chunk.position;
+              const data = Buffer.from(chunk instanceof Uint8Array ? chunk : chunk.data);
+              writes.push([position, data]);
+              position += data.length;
+            },
+            close: async () => {
+              open--;
+              const out = new Uint8Array(Math.max(0, ...writes.map(([at, data]) => at + data.length)));
+              for (const [at, data] of writes) out.set(data, at);
+              files.set(name, out);
+            },
+            abort: async () => void open--
+          };
+        }
+      };
+    },
+    removeEntry: async (name: string) => void files.delete(name)
+  };
+  return { files, directory: directory as unknown as FileSystemDirectoryHandle, openFiles: () => open };
+}
+
+async function exportTracks(
+  data: Uint8Array,
+  format: 'ogg' | 'wav' | 'flac',
+  options: { chunkSize?: number; storage?: ReturnType<typeof memoryDirectory>; onProgress?: (processor: MinizelProcessor) => void } = {}
+) {
+  const { chunkSize = 100_000, storage = memoryDirectory(), onProgress } = options;
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (offset >= data.length) return controller.close();
+        controller.enqueue(data.slice(offset, (offset += chunkSize)));
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  const processor: MinizelProcessor = new MinizelProcessor({
+    reader: stream.getReader(),
+    directoryHandle: storage.directory,
+    format,
+    onFileName: (serial) => `${serial}`,
+    onProgress: () => onProgress?.(processor)
+  });
+  (globalThis as any).Worker = ParserWorker;
+  await processor.start();
+  return { processor, files: storage.files };
+}
+
+/** Mix tracks and get the samples of the left channel */
+async function mixTracks(pages: TestPage[], onProgress?: (processor: MixedProcessor) => void) {
+  const storage = memoryDirectory();
+  const processor: MixedProcessor = new MixedProcessor({
+    reader: new Blob([Buffer.concat(buildPages(pages))]).stream().getReader(),
+    fileHandle: await storage.directory.getFileHandle('mix', { create: true }),
+    format: 'wav',
+    onProgress: () => onProgress?.(processor)
+  });
+  (globalThis as any).Worker = ParserWorker;
+  await processor.start();
+  const file = Buffer.from(storage.files.get('mix')!);
+  const samples = new Float32Array(new Uint8Array(file.subarray(file.indexOf('data') + 8)).buffer);
+  return samples.filter((_, i) => i % 2 === 0);
+}
+
+/** An Opus packet with a sound */
+const voicePacket = () => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * 73) & 0xff));
 
 test('parseCraigPayload strips VAD header and detects Opus headers', () => {
   const parsed = parseCraigPayload(withVad(opusHeader(1)), undefined);
@@ -113,6 +238,18 @@ test('CraigTrackCorrector inserts silence for true gaps and drops late packets',
   assert.equal(late.length, 0);
   assert.equal(end.filter((p) => p.kind === 'silence').length, 31);
   assert.equal(end.at(-1)?.kind, 'packet');
+});
+
+test('CraigTrackCorrector fills hours of silence', () => {
+  const corrector = new CraigTrackCorrector({ type: 'opus' });
+  const packets = 4 * 60 * 60 * 50;
+  corrector.acceptPacket({ granulePosition: 0n, payload: SILENT_OPUS, framesInPacket: 1, frameSize: 960 });
+  corrector.acceptPacket({ granulePosition: BigInt(packets) * 960n, payload: SILENT_OPUS, framesInPacket: 1, frameSize: 960 });
+  const outputs = corrector.finish();
+
+  assert.equal(outputs.length, packets);
+  assert.ok(outputs.every((output, i) => output.granulePosition === BigInt(i + 1) * 960n));
+  assert.equal(outputs.at(-1)!.kind, 'packet');
 });
 
 test('CraigTrackCorrector preserves leading silence before a late first voice packet', () => {
@@ -205,6 +342,20 @@ test('createPage preserves FLAC tag page payloads after normalization', () => {
   assert.deepEqual([...page.subarray(headerTotalLen)], [...payload]);
 });
 
+test('createPage terminates the packet with a segment shorter than 255 bytes', () => {
+  for (const [length, segments] of [
+    [0, [0]],
+    [1, [1]],
+    [254, [254]],
+    [255, [255, 0]],
+    [600, [255, 255, 90]]
+  ] as const) {
+    const [page] = buildPages([{ serial: 1, granulePosition: 0n, payload: new Uint8Array(length) }]);
+    assert.deepEqual([...page!.subarray(27, 27 + page![26]!)], segments);
+    assert.equal(page!.length, 27 + segments.length + length);
+  }
+});
+
 test('MixedProcessor finalizes only real cached timeline content', async () => {
   const processor = new MixedProcessor({ reader: null!, fileHandle: null!, format: 'wav' }) as any;
   const blocks: number[] = [];
@@ -293,8 +444,8 @@ test('processors retain parser worker errors, wake processing, and cancel input'
     processor.failWorker('bad page');
     await Promise.resolve();
 
-    assert.match(processor.workerError.message, /bad page/);
-    assert.equal(cancelledWith, processor.workerError);
+    assert.match(processor.failure.message, /bad page/);
+    assert.equal(cancelledWith, processor.failure);
     assert.equal(workerWoken, true);
   }
 });
@@ -307,9 +458,232 @@ test('MinizelProcessor finalizes outputs created while queued writes drain', asy
       processor.writers.set(4, { close: async () => (closed = true) });
     }
   });
-  processor.flushWriterCache = async () => {};
 
   await processor.finalizeOutputs();
 
   assert.equal(closed, true);
+});
+
+test('processors fail and stop reading when a queued write errors', async () => {
+  const quotaError = new DOMException('Out of space', 'QuotaExceededError');
+  const processor = new MinizelProcessor({ reader: null!, directoryHandle: null!, format: 'ogg' }) as any;
+  let cancelledWith: Error | undefined;
+  let woken = false;
+  processor.reader = { cancel: async (reason: Error) => (cancelledWith = reason) };
+  processor.readerPausedResolve = () => (woken = true);
+  processor.ensureWriter = async () => {
+    throw quotaError;
+  };
+
+  processor.writePage(1, { version: 0, headerType: 0, granulePosition: 0n, bitstreamSerialNumber: 1, pageSequenceNumber: 0, payload: SILENT_OPUS });
+
+  await assert.rejects(processor.finalizeOutputs(), quotaError);
+  assert.equal(cancelledWith, quotaError);
+  assert.equal(woken, true);
+});
+
+test('crc32 matches known values and can be continued', () => {
+  const data = text.encode('123456789');
+  assert.equal(crc32(data), 0xcbf43926);
+  assert.equal(crc32(new Uint8Array(0)), 0);
+  assert.equal(crc32(data.subarray(3), crc32(data.subarray(0, 3))), 0xcbf43926);
+});
+
+test('createZip stores entries uncompressed with their offsets', async () => {
+  const files = ['first', 'second file'].map((content, i) => ({ name: `${i + 1}.txt`, data: new Blob([content]), crc: crc32(text.encode(content)) }));
+  const bytes = new Uint8Array(await createZip(files).arrayBuffer());
+  const view = new DataView(bytes.buffer);
+
+  const end = bytes.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  assert.equal(view.getUint16(end + 10, true), 2);
+
+  let central = view.getUint32(end + 16, true);
+  for (const file of files) {
+    assert.equal(view.getUint32(central, true), 0x02014b50);
+    assert.equal(view.getUint32(central + 16, true), file.crc);
+    const local = view.getUint32(central + 42, true);
+    assert.equal(view.getUint32(local, true), 0x04034b50);
+    const dataStart = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    assert.deepEqual(bytes.slice(dataStart, dataStart + file.data.size), new Uint8Array(await file.data.arrayBuffer()));
+    central += 46 + view.getUint16(central + 28, true) + view.getUint16(central + 30, true);
+  }
+  assert.equal(central, end);
+});
+
+test('OggPageParser finds the same pages however the data is chunked', () => {
+  const pages = Array.from({ length: 20 }, (_, i) =>
+    createPage({
+      version: 0,
+      headerType: 0,
+      granulePosition: BigInt(i * 960),
+      bitstreamSerialNumber: 1,
+      pageSequenceNumber: i,
+      payload: new Uint8Array(i * 30).fill(i)
+    })
+  );
+  const junk = text.encode('Ogjunk');
+  const data = new Uint8Array(Buffer.concat([junk, ...pages.slice(0, 10), junk, ...pages.slice(10)]));
+
+  for (const size of [1, 3, 7, 100, 1000, data.length]) {
+    const parser = new OggPageParser();
+    const found: Uint8Array[] = [];
+    let consumed = 0;
+    for (let i = 0; i < data.length; i += size) consumed += parser.push(data.subarray(i, i + size), (page) => found.push(page));
+    assert.deepEqual(
+      found.map((p) => [...p]),
+      pages.map((p) => [...p]),
+      `chunk size ${size}`
+    );
+    assert.equal(consumed, data.length);
+  }
+});
+
+test('OggPageParser handles large chunks in linear time', () => {
+  const page = createPage({
+    version: 0,
+    headerType: 0,
+    granulePosition: 0n,
+    bitstreamSerialNumber: 1,
+    pageSequenceNumber: 0,
+    payload: new Uint8Array(200)
+  });
+  const count = 200_000;
+  const data = new Uint8Array(page.length * count);
+  for (let i = 0; i < count; i++) data.set(page, i * page.length);
+
+  let found = 0;
+  const start = performance.now();
+  new OggPageParser().push(data, () => found++);
+  assert.equal(found, count);
+  // Takes well under a second, but many minutes if the buffer is copied for every page
+  assert.ok(performance.now() - start < 10_000);
+});
+
+test('MixedProcessor counts audio waiting to be encoded and resumes once it drains', async () => {
+  const processor = new MixedProcessor({ reader: null!, fileHandle: null!, format: 'wav' }) as any;
+  let finishEncode = () => {};
+  processor.mbSampleSource = { add: () => new Promise<void>((resolve) => (finishEncode = resolve)) };
+  let resumed = false;
+  processor.readerPaused = true;
+  processor.readerPausedResolve = () => (resumed = true);
+  processor.unparsedBytes = 1_000;
+
+  processor.enqueueSample(new Float32Array(960), new Float32Array(960), 0);
+  assert.equal(processor.estimatedQueuedBytes(), 960 * 2 * 4);
+  assert.equal(processor.heldBytes(), 960 * 2 * 4 + 1_000);
+  assert.equal(resumed, false);
+
+  finishEncode();
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(processor.estimatedQueuedBytes(), 0);
+  assert.equal(processor.heldBytes(), 1_000);
+  assert.equal(resumed, true);
+});
+
+test('processors discard partial files when their output is closed after failing', async () => {
+  for (const failed of [false, true]) {
+    const calls: string[] = [];
+    const writer = { write: async () => {}, close: async () => calls.push('close'), abort: async () => calls.push('abort') };
+    const multi = new MinizelProcessor({ reader: { cancel: async () => {} } as any, directoryHandle: null!, format: 'wav' }) as any;
+    const mixed = new MixedProcessor({ reader: { cancel: async () => {} } as any, fileHandle: null!, format: 'wav' }) as any;
+    const targets = [await multi.fileHandleToStreamTarget({ createWritable: async () => writer }), await mixed.createStreamTarget(writer)];
+    if (failed) for (const processor of [multi, mixed]) processor.abort();
+    for (const target of targets) await target._writable.close();
+    assert.deepEqual(calls, failed ? ['abort', 'abort'] : ['close', 'close']);
+  }
+});
+
+test('MinizelProcessor writes every corrected page of interleaved tracks', async () => {
+  const tracks = [1, 2, 3];
+  const input: TestPage[] = tracks.map((serial) => ({ serial, granulePosition: 0n, payload: opusHeader() }));
+  // The first track is large enough for multiple writes, and the last has a gap
+  for (let i = 0; i < 6_000; i++) {
+    for (const serial of tracks) {
+      if (serial === 3 && i > 10 && i < 5_000) continue;
+      const payload = new Uint8Array(serial === 1 ? 255 : 1 + (i % 40)).fill(i);
+      payload[0] = 0xf8;
+      input.push({ serial, granulePosition: BigInt(i + 1) * 960n, payload });
+    }
+  }
+
+  // Slow writes, so that pages come in while others are still waiting
+  const storage = memoryDirectory({ write: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const { processor, files } = await exportTracks(new Uint8Array(Buffer.concat(buildPages(input))), 'ogg', { storage });
+
+  for (const serial of tracks) {
+    const corrector = new CraigTrackCorrector({ type: 'opus' });
+    const packets = input.filter((page) => page.serial === serial && page.granulePosition > 0n);
+    const corrected = packets.flatMap(({ granulePosition, payload }) =>
+      corrector.acceptPacket({ granulePosition: granulePosition - 960n, payload, framesInPacket: 1, frameSize: 960 })
+    );
+    const expected = buildPages(
+      [
+        { serial, granulePosition: 0n, payload: opusHeader() },
+        ...[...corrected, ...corrector.finish()].map(({ kind, granulePosition, payload }) => ({
+          serial,
+          granulePosition,
+          payload: kind === 'silence' ? SILENT_OPUS : payload
+        }))
+      ],
+      // Continues from the sequence number of the header
+      serial - 1
+    );
+    assert.equal(Buffer.compare(files.get(`${serial}`)!, Buffer.concat(expected)), 0, `track ${serial}`);
+    assert.equal(processor.bytesWritten.get(serial), files.get(`${serial}`)!.length);
+  }
+  assert.equal(processor.totalQueuedBytes(), 0);
+  assert.ok(processor.getTrackStats().every((track) => track.queuedBytes === 0));
+});
+
+test('MinizelProcessor pauses downloading while writes are slow and leaves nothing behind when cancelled', async () => {
+  const input: TestPage[] = [{ serial: 1, granulePosition: 0n, payload: opusHeader() }];
+  for (let i = 0; i < 1_000; i++) input.push({ serial: 1, granulePosition: BigInt(i + 1) * 960n, payload: new Uint8Array(50_000).fill(0xf8) });
+  const data = new Uint8Array(Buffer.concat(buildPages(input)));
+
+  let releaseWrites = () => {};
+  const blocked = new Promise<void>((resolve) => (releaseWrites = resolve));
+  const storage = memoryDirectory({ write: () => blocked });
+  let downloaded = 0;
+  let processor: MinizelProcessor | undefined;
+  const running = exportTracks(data, 'ogg', {
+    chunkSize: 1_000_000,
+    storage,
+    onProgress: (current) => {
+      processor = current;
+      downloaded = current.downloadedBytes;
+    }
+  });
+  const cancelled = assert.rejects(running, { name: 'AbortError' });
+
+  // Wait for it to stop downloading
+  for (let previous = -1; downloaded === 0 || downloaded !== previous;) {
+    previous = downloaded;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(downloaded > HIGH_WATERMARK && downloaded < HIGH_WATERMARK + 3_000_000, `downloaded ${downloaded}`);
+  assert.equal(storage.openFiles(), 1);
+
+  processor!.abort();
+  releaseWrites();
+  await cancelled;
+  await processor!.cleanup();
+  assert.equal(storage.files.size, 0);
+  assert.equal(storage.openFiles(), 0);
+  assert.equal(ParserWorker.active, 0);
+});
+
+test('MixedProcessor mixes long silences without holding them in memory', { timeout: 20_000 }, async () => {
+  const minutes = 3;
+  const pages: TestPage[] = [{ serial: 1, granulePosition: 0n, payload: opusHeader() }];
+  for (const start of [1, minutes * 60 * 50]) {
+    for (let i = 0; i < 50; i++) pages.push({ serial: 1, granulePosition: BigInt(start + i) * 960n, payload: voicePacket() });
+  }
+
+  let held = 0;
+  const mix = await mixTracks(pages, (processor) => (held = Math.max(held, processor.heldBytes())));
+
+  assert.equal(mix.length, (minutes * 60 * 50 + 49) * 960);
+  assert.ok(mix.subarray(-50 * 960).some((sample) => Math.abs(sample) > 0.01));
+  assert.ok(held < HIGH_WATERMARK, `held ${held}`);
 });
