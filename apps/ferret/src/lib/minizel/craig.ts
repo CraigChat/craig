@@ -290,7 +290,8 @@ export class CraigTrackCorrector {
     this.pending.sort((a, b) => (a.granulePosition < b.granulePosition ? -1 : a.granulePosition > b.granulePosition ? 1 : 0));
     const outputs: CorrectedCraigPacket[] = [];
     while (this.pending.length > 0 && ready(this.pending[0]!)) {
-      outputs.push(...this.emitPacket(this.pending.shift()!));
+      // Not spread, a long gap has more silence packets than a call can have arguments
+      for (const output of this.emitPacket(this.pending.shift()!)) outputs.push(output);
     }
     return outputs;
   }

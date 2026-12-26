@@ -157,6 +157,25 @@ async function exportTracks(
   return { processor, files: storage.files };
 }
 
+/** Mix tracks and get the samples of the left channel */
+async function mixTracks(pages: TestPage[], onProgress?: (processor: MixedProcessor) => void) {
+  const storage = memoryDirectory();
+  const processor: MixedProcessor = new MixedProcessor({
+    reader: new Blob([Buffer.concat(buildPages(pages))]).stream().getReader(),
+    fileHandle: await storage.directory.getFileHandle('mix', { create: true }),
+    format: 'wav',
+    onProgress: () => onProgress?.(processor)
+  });
+  (globalThis as any).Worker = ParserWorker;
+  await processor.start();
+  const file = Buffer.from(storage.files.get('mix')!);
+  const samples = new Float32Array(new Uint8Array(file.subarray(file.indexOf('data') + 8)).buffer);
+  return samples.filter((_, i) => i % 2 === 0);
+}
+
+/** An Opus packet with a sound */
+const voicePacket = () => Uint8Array.from({ length: 60 }, (_, i) => (i === 0 ? 0xf8 : (i * 73) & 0xff));
+
 test('parseCraigPayload strips VAD header and detects Opus headers', () => {
   const parsed = parseCraigPayload(withVad(opusHeader(1)), undefined);
 
@@ -219,6 +238,18 @@ test('CraigTrackCorrector inserts silence for true gaps and drops late packets',
   assert.equal(late.length, 0);
   assert.equal(end.filter((p) => p.kind === 'silence').length, 31);
   assert.equal(end.at(-1)?.kind, 'packet');
+});
+
+test('CraigTrackCorrector fills hours of silence', () => {
+  const corrector = new CraigTrackCorrector({ type: 'opus' });
+  const packets = 4 * 60 * 60 * 50;
+  corrector.acceptPacket({ granulePosition: 0n, payload: SILENT_OPUS, framesInPacket: 1, frameSize: 960 });
+  corrector.acceptPacket({ granulePosition: BigInt(packets) * 960n, payload: SILENT_OPUS, framesInPacket: 1, frameSize: 960 });
+  const outputs = corrector.finish();
+
+  assert.equal(outputs.length, packets);
+  assert.ok(outputs.every((output, i) => output.granulePosition === BigInt(i + 1) * 960n));
+  assert.equal(outputs.at(-1)!.kind, 'packet');
 });
 
 test('CraigTrackCorrector preserves leading silence before a late first voice packet', () => {
@@ -640,4 +671,19 @@ test('MinizelProcessor pauses downloading while writes are slow and leaves nothi
   assert.equal(storage.files.size, 0);
   assert.equal(storage.openFiles(), 0);
   assert.equal(ParserWorker.active, 0);
+});
+
+test('MixedProcessor mixes long silences without holding them in memory', { timeout: 20_000 }, async () => {
+  const minutes = 3;
+  const pages: TestPage[] = [{ serial: 1, granulePosition: 0n, payload: opusHeader() }];
+  for (const start of [1, minutes * 60 * 50]) {
+    for (let i = 0; i < 50; i++) pages.push({ serial: 1, granulePosition: BigInt(start + i) * 960n, payload: voicePacket() });
+  }
+
+  let held = 0;
+  const mix = await mixTracks(pages, (processor) => (held = Math.max(held, processor.heldBytes())));
+
+  assert.equal(mix.length, (minutes * 60 * 50 + 49) * 960);
+  assert.ok(mix.subarray(-50 * 960).some((sample) => Math.abs(sample) > 0.01));
+  assert.ok(held < HIGH_WATERMARK, `held ${held}`);
 });

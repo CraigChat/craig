@@ -200,6 +200,9 @@ export class MixedProcessor {
   }
 
   private async enqueueSample(left: Float32Array, right: Float32Array, startPosition: number): Promise<void> {
+    // Long silences are mixed a lot faster than they're encoded
+    if (this.unencodedBytes > LOW_WATERMARK) await this.queue.done();
+
     const blockLength = left.length;
     this.samplesWritten++;
     const bytes = left.byteLength + right.byteLength;
@@ -240,7 +243,7 @@ export class MixedProcessor {
   }
 
   private async processMix(finalize = false): Promise<void> {
-    while (true) {
+    while (!this.failure) {
       if (this.mixCache.length === 0) break;
 
       // Prune old packets
@@ -248,7 +251,7 @@ export class MixedProcessor {
       if (this.mixCache.length === 0) break;
 
       const ordered = [...this.mixCache].sort((a, b) => a.granulePosition - b.granulePosition);
-      const minStart = ordered[0]!.granulePosition;
+      const minStart = Math.max(ordered[0]!.granulePosition, this.currentMixPosition);
       const maxStart = ordered[ordered.length - 1]!.granulePosition;
       const range = maxStart - minStart;
 
@@ -275,7 +278,7 @@ export class MixedProcessor {
         const blocksToFill = Math.floor(gap / MIX_STEP);
         if (!finalize && blocksToFill === 0) break;
 
-        for (let i = 0; i < blocksToFill; i++) {
+        for (let i = 0; i < blocksToFill && !this.failure; i++) {
           const zeroLeft = new Float32Array(MIX_STEP);
           const zeroRight = new Float32Array(MIX_STEP);
           await this.enqueueSample(zeroLeft, zeroRight, this.currentMixPosition);
@@ -339,10 +342,12 @@ export class MixedProcessor {
 
       for (const output of outputs) {
         if (output.kind === 'silence') {
-          this.mixCache.push({
-            length: Number(output.durationSamples),
-            granulePosition: Number(output.logicalGranulePosition)
-          });
+          const length = Number(output.durationSamples);
+          const granulePosition = Number(output.logicalGranulePosition);
+          const last = this.mixCache[this.mixCache.length - 1];
+          // Hours of silence have too many packets to go through for every block
+          if (last && !last.left && last.granulePosition + last.length === granulePosition) last.length += length;
+          else this.mixCache.push({ length, granulePosition });
           continue;
         }
 
