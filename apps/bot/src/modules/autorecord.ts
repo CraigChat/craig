@@ -26,6 +26,8 @@ export default class AutorecordModule extends BotModule {
   autorecords = new Map<string, AutoRecord>();
   /** Guilds the current rules were loaded for */
   loadedGuilds = new Set<string>();
+  /** Counts the changes made by this process, to tell if fetched rules are outdated */
+  private changes = 0;
   fetching = false;
   lastRefresh = 0;
   private readonly handleVoiceChannelJoin = this.onVoiceChannelJoin.bind(this);
@@ -63,13 +65,17 @@ export default class AutorecordModule extends BotModule {
     return this.client.slash.emojis;
   }
 
-  private fetchRules(guildIds: string[]) {
-    return db
+  private async fetchRules(guildIds: string[]): Promise<AutoRecord[]> {
+    const { changes } = this;
+    const rules = await db
       .selectFrom('AutoRecord')
       .selectAll()
       .where('clientId', '=', this.client.bot.user.id)
       .where((eb) => eb('guildId', '=', eb.fn.any(eb.val(guildIds))))
       .execute();
+
+    // A rule was changed while the query was running, so these could undo it
+    return changes === this.changes ? rules : this.fetchRules(guildIds);
   }
 
   async fetchAll() {
@@ -118,12 +124,25 @@ export default class AutorecordModule extends BotModule {
       .executeTakeFirstOrThrow();
 
     this.autorecords.set(newAutoRecording.channelId, newAutoRecording);
+    this.changes++;
   }
 
   async delete(autoRecording: AutoRecord) {
     await db.deleteFrom('AutoRecord').where('id', '=', autoRecording.id).execute();
 
     this.autorecords.delete(autoRecording.channelId);
+    this.changes++;
+  }
+
+  /** Delete the rules of a guild for channels that are not in the given list */
+  async prune(guildId: string, channelIds: string[]) {
+    let query = db.deleteFrom('AutoRecord').where('guildId', '=', guildId).where('clientId', '=', this.client.bot.user.id);
+    if (channelIds.length > 0) query = query.where('channelId', 'not in', channelIds);
+    const pruned = await query.returning('channelId').execute();
+
+    pruned.forEach(({ channelId }) => this.autorecords.delete(channelId));
+    this.changes++;
+    return pruned.length;
   }
 
   async find(channelId: string, guildId: string) {
