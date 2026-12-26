@@ -3,16 +3,32 @@ import { db } from '@craig/db';
 import DiscordJsOpus from '@discordjs/opus';
 import type Dysnomia from '@projectdysnomia/dysnomia';
 import { DiscordRESTError } from '@projectdysnomia/dysnomia';
-import type { DAVESession } from '@snazzah/davey';
 import { stripIndents } from 'common-tags';
 import { access, writeFile } from 'fs/promises';
+import {
+  AudioPlayer,
+  type VoiceConnection,
+  type VoiceConnectionDisconnectedState,
+  type VoiceConnectionReconnectingState,
+  VoiceDisconnectReason,
+  type VoiceSession
+} from 'mediaweasel';
 import { customAlphabet, nanoid } from 'nanoid';
 import path from 'path';
 import { ButtonStyle, ComponentType, EditMessageOptions, MenuActionItemStyle, MessageFlags, SeparatorSpacingSize } from 'slash-create';
 
 import type { CraigBot } from '../../bot.js';
 import type { TFunction } from '../../i18n.js';
-import { getCraigStatus, getSelfMember, ParsedRewards, wait } from '../../util.js';
+import {
+  getCraigStatus,
+  getSelfMember,
+  ParsedRewards,
+  VOICE_NON_RECOVERABLE_CLOSE_CODES,
+  VOICE_OP_MEDIA_SINK_WANTS,
+  VOICE_OP_VOICE_BACKEND_VERSION,
+  wait,
+  whenReady
+} from '../../util.js';
 import type RecorderModule from './index.js';
 import { WebappClient } from './webapp.js';
 import RecordingWriter from './writer.js';
@@ -29,7 +45,6 @@ const MAX_ACTIVITY_LOGS = 15;
 const MAX_LATENCY_WARNING = 500;
 const opusSilenceFrame = Buffer.from([0xf8, 0xff, 0xfe]);
 const ENCRYPTION_RECOVERY_STOP_THRESHOLD = 5;
-const WS_OPEN = 1;
 
 // Only pass through Node-style error codes (e.g. ENOTFOUND), HTTP statuses and WebSocket close codes to keep metric label cardinality bounded
 function getErrorCode(err: unknown) {
@@ -43,8 +58,8 @@ function getErrorCode(err: unknown) {
   const httpStatus = message.match(/^Unexpected server response: (\d{3})\b/);
   if (httpStatus) return `HTTP_${httpStatus[1]}`;
 
-  // e.g. "1006: " from a voice websocket close
-  const closeCode = message.match(/^(\d{4}):/);
+  // e.g. "Voice WebSocket closed (1006): " from a voice websocket close
+  const closeCode = message.match(/^Voice WebSocket closed \((\d{4})\)/);
   if (closeCode) return `WS_${closeCode[1]}`;
 
   return 'unknown';
@@ -120,8 +135,8 @@ export default class Recording {
   state: RecordingState = RecordingState.IDLE;
   warningState: WarningState | null = null;
   stateDescription?: string;
-  connection: Dysnomia.VoiceConnection | null = null;
-  receiver: Dysnomia.VoiceDataStream | null = null;
+  connection: VoiceConnection | null = null;
+  player: AudioPlayer | null = null;
   webapp?: WebappClient;
 
   messageChannelID: string | null = null;
@@ -284,7 +299,7 @@ export default class Recording {
       { encoding: 'utf8' }
     );
     this.writer = new RecordingWriter(this, fileBase);
-    this.writeToLog(`Connected to channel ${this.connection?.channelID} at ${this.connection?.endpoint}`);
+    this.writeToLog(`Connected to channel ${this.connection?.channelId} at ${this.connection?.endpoint}`);
 
     this.timeout = setTimeout(
       async () => {
@@ -379,7 +394,8 @@ export default class Recording {
         else this.updateMessage();
       }
 
-      this.channel.leave();
+      this.player?.stop();
+      this.recorder.client.leaveVoice(this.channel.guild.id, this.connection);
     } catch (e) {
       this.recorder.logger.error(`Failed to update message while stopping recording ${recordingTag}`, e);
     }
@@ -460,92 +476,44 @@ export default class Recording {
   }
 
   async connect() {
-    const alreadyConnected = this.recorder.client.bot.voiceConnections.has(this.channel.guild.id);
+    if (this.recorder.client.voice.get(this.channel.guild.id))
+      this.recorder.logger.warn(
+        `Recording ${this.id} (channel: ${this.channel.id}, server: ${this.channel.guild.id}) replaced an existing connection`
+      );
 
-    if (alreadyConnected)
-      this.recorder.logger.warn(`Recording ${this.id} (channel: ${this.channel.id}, server: ${this.channel.guild.id}) was already connected`);
+    const connection = this.recorder.client.joinVoice(this.channel);
+    connection.on('ready', this.onConnectionReady.bind(this));
+    connection.on('connect', this.onConnectionConnect.bind(this));
+    connection.on('reconnecting', this.onConnectionReconnecting.bind(this));
+    connection.on('disconnected', this.onConnectionDisconnected.bind(this));
+    connection.on('pong', this.onConnectionPong.bind(this));
+    connection.on('userDisconnect', this.onUserDisconnect.bind(this));
+    connection.on('speakingStart', this.onSpeakingStart.bind(this));
+    connection.on('resumed', this.onConnectionResumed.bind(this));
+    connection.on('unknown', this.onConnectionUnknown.bind(this));
+    connection.on('transitioned', (transitionId) => {
+      this.writeToLog(
+        `DAVE session transitioned to ${transitionId} (v${connection.daveProtocolVersion}, users: ${connection.daveSession?.getUserIds().join(', ')})`,
+        'connection'
+      );
+    });
+    connection.on('error', this.onConnectionError.bind(this));
+    connection.on('warn', this.onConnectionWarn.bind(this));
+    connection.on('debug', (m) => {
+      this.writeToLog(`Debug: ${m}`, 'connection');
+      this.recorder.logger.debug(`Recording ${this.id}`, m);
+    });
+    connection.on('opus', (timestamp, _sequence, userID, data) => this.onData(data, userID, timestamp));
+    this.connection = connection;
+    this.player = new AudioPlayer(connection);
 
-    if (!alreadyConnected) {
-      this.connection?.removeAllListeners('connect');
-      this.connection?.removeAllListeners('disconnect');
-      this.connection?.removeAllListeners('resumed');
-      this.connection?.removeAllListeners('error');
-      this.connection?.removeAllListeners('warn');
-      this.connection?.removeAllListeners('debug');
-      this.connection?.removeAllListeners('pong');
-      this.connection?.removeAllListeners('ready');
-      this.connection?.removeAllListeners('userDisconnect');
-      this.connection?.removeAllListeners('speakingStart');
-      this.connection?.removeAllListeners('transitioned');
-      this.connection?.removeAllListeners('unknown');
-      this.receiver?.removeAllListeners('data');
-    }
-
-    const connection = await this.channel.join({ opusOnly: true });
-    // If we've already connected, Eris will use the same connection, so we don't need to re-add listeners
-    if (!alreadyConnected) {
-      connection.on('ready', this.onConnectionReady.bind(this));
-      connection.on('connect', this.onConnectionConnect.bind(this));
-      connection.on('disconnect', this.onConnectionDisconnect.bind(this));
-      connection.on('pong', this.onConnectionPong.bind(this));
-      connection.on('userDisconnect', this.onUserDisconnect.bind(this));
-      connection.on('speakingStart', this.onSpeakingStart.bind(this));
-      connection.on('resumed', this.onConnectionResumed.bind(this));
-      connection.on('unknown', this.onConnectionUnknown.bind(this));
-      connection.on('transitioned', (transitionId: number) => {
-        const session: DAVESession = this.connection?.daveSession as any;
-        this.writeToLog(
-          `DAVE session transitioned to ${transitionId} (v${this.connection?.daveProtocolVersion}, users: ${session?.getUserIds().join(', ')})`,
-          'connection'
-        );
-      });
-      connection.on('error', this.onConnectionError.bind(this));
-      connection.on('warn', this.onConnectionWarn.bind(this));
-      connection.on('debug', (m) => {
-        this.writeToLog(`Debug: ${m}`, 'connection');
-        this.recorder.logger.debug(`Recording ${this.id}`, m);
-      });
-    }
-
-    const newConnection = this.connection !== connection;
-    if (!alreadyConnected || !this.connection || !this.receiver) {
-      const receiver = connection.receive('opus');
-      receiver.on('data', this.onData.bind(this));
-      this.receiver = receiver;
-      this.connection = connection;
-    }
+    await whenReady(connection);
 
     // Get voice & rtc worker versions
-    connection.sendWS(16, {});
+    connection.sendPacket(VOICE_OP_VOICE_BACKEND_VERSION, {});
 
-    const reconnected = this.state === RecordingState.RECONNECTING;
     this.state = RecordingState.RECORDING;
-    if (reconnected) this.pushToActivity(this.t('recording.panel.reconnected'));
-    if (newConnection) this.#updateMediaSinkWants(true);
-  }
-
-  async retryConnect() {
-    for (let i = 1; i < 4; i++) {
-      this.writeToLog(`Trying to reconnect (attempt ${i})`, 'connection');
-      try {
-        await wait(500);
-        await this.connect();
-        break;
-      } catch (e) {
-        this.writeToLog(`Reconnection attempt ${i} failed: ${e}`, 'connection');
-      }
-    }
-    if (this.state !== RecordingState.RECORDING) {
-      this.pushToActivity(this.t('recording.panel.reconnect_fail'), false);
-      this.recorder.metrics.onRecordingError('reconnect_failed');
-      this.sendWarning(this.t('recording.failed_to_reconnect'), false);
-      this.recorder.logger.warn(`Recording ${this.id} could not properly reconnect`);
-      try {
-        await this.stop();
-      } catch (e) {
-        this.recorder.logger.debug(`Recording ${this.id} failed to stop after failed reconnect`, e);
-      }
-    }
+    this.#updateMediaSinkWants(true);
   }
 
   async playNowRecording() {
@@ -553,7 +521,7 @@ export default class Recording {
 
     try {
       await access(filePath);
-      this.connection!.play(filePath, { format: 'ogg' });
+      void this.player!.play(filePath);
     } catch (e) {}
   }
 
@@ -574,40 +542,39 @@ export default class Recording {
     }
   }
 
+  async onVoiceChannelSwitch(member: Dysnomia.Member, newChannel: Dysnomia.AnyVoiceChannel) {
+    if (!this.active || member.id !== this.recorder.client.bot.user.id || newChannel.id === this.channel.id) return;
+    this.writeToLog(`Moved to channel ${newChannel.id}`, 'connection');
+    this.stateDescription = `⚠️ ${this.t('recording.moved')}`;
+    await this.stop();
+  }
+
   async onConnectionConnect() {
     if (!this.active) return;
-    this.writeToLog(
-      `Connected to channel ${this.connection!.channelID} at ${this.connection!.endpoint} (state=${this.connection?.ws?.readyState})`,
-      'connection'
-    );
+    this.writeToLog(`Connected to channel ${this.connection!.channelId} at ${this.connection!.endpoint}`, 'connection');
     this.recorder.logger.debug(`Recording ${this.id} connected`);
-    if (this.connection!.channelID !== this.channel.id) {
+    if (this.connection!.channelId !== this.channel.id) {
       this.stateDescription = `⚠️ ${this.t('recording.moved')}`;
       return await this.stop();
-    } else if (this.state === RecordingState.RECONNECTING) {
-      this.state = RecordingState.RECORDING;
-      this.pushToActivity(this.t('recording.panel.reconnected'));
     }
   }
 
-  async onConnectionReady() {
+  async onConnectionReady(session: VoiceSession) {
     if (!this.active) return;
-    this.writeToLog(
-      `Voice connection ready (state=${this.connection?.ws?.readyState}, mode=${this.connection?.mode}, dave=${this.connection?.daveProtocolVersion})`,
-      'connection'
-    );
-    this.recorder.logger.debug(`Recording ${this.id} ready (mode=${this.connection?.mode}, dave=${this.connection?.daveProtocolVersion})`);
+    this.writeToLog(`Voice connection ready (mode=${session.encryptionMode}, dave=${session.daveProtocolVersion})`, 'connection');
+    this.recorder.logger.debug(`Recording ${this.id} ready (mode=${session.encryptionMode}, dave=${session.daveProtocolVersion})`);
+    if (this.state === RecordingState.RECONNECTING) this.state = RecordingState.RECORDING;
     this.pushToActivity(this.t('recording.panel.auto_reconnected'));
 
     // Get voice & rtc worker versions
-    this.connection?.sendWS(16, {});
+    this.connection?.sendPacket(VOICE_OP_VOICE_BACKEND_VERSION, {});
 
     this.#updateMediaSinkWants(true);
   }
 
   async onConnectionResumed() {
     if (!this.active) return;
-    this.writeToLog(`Voice connection resumed (seq=${this.connection?.wsSequence})`, 'connection');
+    this.writeToLog('Voice connection resumed', 'connection');
     this.recorder.logger.debug(`Recording ${this.id} resumed`);
   }
 
@@ -632,10 +599,10 @@ export default class Recording {
     const endpoint = this.connection?.endpoint;
     const context = {
       consecutiveDecryptionFailures: this.connection?.consecutiveDecryptionFailures,
-      failureTolerance: this.connection?.failureTolerance,
-      lastTransitionID: this.connection?.lastTransitionID,
+      failureTolerance: this.connection?.decryptionFailureTolerance,
+      lastTransitionID: this.connection?.lastTransitionId,
       reinitializing: this.connection?.reinitializing,
-      channelID: this.connection?.channelID,
+      channelID: this.connection?.channelId,
       endpoint: endpoint?.hostname,
       daveProtocolVersion: this.connection?.daveProtocolVersion
     };
@@ -671,30 +638,57 @@ export default class Recording {
     }
   }
 
-  async onConnectionDisconnect(err?: Error) {
+  async onConnectionReconnecting({ closeCode, closeReason, attempt }: VoiceConnectionReconnectingState) {
     if (!this.active) return;
-    this.writeToLog(`Got disconnected, ${err}`);
-    this.recorder.logger.debug(`Recording ${this.id} disconnected`, err);
+    const close = closeCode !== undefined ? ` (${closeCode}): ${closeReason}` : '';
+    this.writeToLog(`Reconnecting${close}, attempt ${attempt}`, 'connection');
+    this.recorder.logger.debug(`Recording ${this.id} reconnecting${close}, attempt ${attempt}`);
+
+    if (this.state === RecordingState.RECONNECTING) return;
+    this.state = RecordingState.RECONNECTING;
+
+    if (closeCode === undefined || VOICE_NON_RECOVERABLE_CLOSE_CODES.has(closeCode)) return;
+
     this.recorder.traceVoiceError({
       connection: this.connection,
-      code: err ? this.recorder.parseVoiceDisconnectCode(err) : undefined,
+      code: closeCode,
       voiceVersion: this.voiceVersion,
       rtcWorkerVersion: this.rtcWorkerVersion
     });
-    if (err) {
-      this.recorder.metrics.onRecordingError('disconnect', String(this.recorder.parseVoiceDisconnectCode(err) ?? 'unknown'));
-      this.state = RecordingState.RECONNECTING;
-      if (err.message.startsWith('4006')) this.pushToActivity(this.t('recording.panel.discord_requested_reconnect'));
-      else this.pushToActivity(this.t('recording.panel.disconnected_from_error'));
-      this.channel.leave();
-      await this.retryConnect();
-    } else if (this.state !== RecordingState.RECONNECTING) {
+    this.recorder.metrics.onRecordingError('disconnect', String(closeCode));
+    if (closeCode === 4006) this.pushToActivity(this.t('recording.panel.discord_requested_reconnect'));
+    else this.pushToActivity(this.t('recording.panel.disconnected_from_error'));
+  }
+
+  async onConnectionDisconnected(state: VoiceConnectionDisconnectedState) {
+    if (!this.active) return;
+    const close = state.closeCode !== undefined ? ` (${state.closeCode}): ${state.closeReason}` : '';
+    this.writeToLog(`Voice connection disconnected (${state.reason})${close}${state.error ? `: ${state.error}` : ''}`, 'connection');
+    this.recorder.logger.debug(`Recording ${this.id} voice connection disconnected (${state.reason})${close}`, state.error);
+
+    if (
+      state.reason === VoiceDisconnectReason.Kicked ||
+      state.reason === VoiceDisconnectReason.ChannelDeleted ||
+      state.reason === VoiceDisconnectReason.Manual
+    )
       this.pushToActivity(this.t('recording.panel.vc_closed'), false);
-      try {
-        await this.stop();
-      } catch (e) {
-        this.recorder.logger.debug(`Recording ${this.id} failed to stop after disconnect`, e);
-      }
+    else {
+      this.recorder.traceVoiceError({
+        connection: this.connection,
+        code: state.closeCode,
+        voiceVersion: this.voiceVersion,
+        rtcWorkerVersion: this.rtcWorkerVersion
+      });
+      this.pushToActivity(this.t('recording.panel.reconnect_fail'), false);
+      this.recorder.metrics.onRecordingError('reconnect_failed', state.reason);
+      this.sendWarning(this.t('recording.failed_to_reconnect'), false);
+      this.recorder.logger.warn(`Recording ${this.id} could not properly reconnect (${state.reason})`);
+    }
+
+    try {
+      await this.stop();
+    } catch (e) {
+      this.recorder.logger.debug(`Recording ${this.id} failed to stop after its voice connection disconnected`, e);
     }
   }
 
@@ -777,16 +771,13 @@ export default class Recording {
   // https://github.com/discord/discord-api-docs/pull/8712
   #updateMediaSinkWants(force = false) {
     const ignoredSSRCs = new Set<number>();
-    for (const [ssrc, userId] of Object.entries(this.connection?.ssrcUserMap ?? {}))
-      if (this.usersIgnored.has(userId)) ignoredSSRCs.add(Number(ssrc));
+    for (const [ssrc, userId] of this.connection?.ssrcUserMap ?? []) if (this.usersIgnored.has(userId)) ignoredSSRCs.add(ssrc);
 
     if (ignoredSSRCs.size === this.#sentIgnoredSSRCs.size && [...ignoredSSRCs].every((ssrc) => this.#sentIgnoredSSRCs.has(ssrc)) && !force) return;
 
-    if (this.connection?.ws?.readyState !== WS_OPEN) return;
-
     const wants: Record<string, number> = { any: 100 };
     for (const ssrc of ignoredSSRCs) wants[ssrc] = 0;
-    this.connection.sendWS(15, wants);
+    if (!this.connection?.sendPacket(VOICE_OP_MEDIA_SINK_WANTS, wants)) return;
     this.#sentIgnoredSSRCs = ignoredSSRCs;
   }
 
@@ -909,7 +900,7 @@ export default class Recording {
     }
   }
 
-  async onData(data: Buffer, userID: string, timestamp: number) {
+  async onData(data: Buffer, userID: string | undefined, timestamp: number) {
     if (!this.active) return;
     if (!userID) return;
 

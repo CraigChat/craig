@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@craig/logger": "workspace:*",
-    "@projectdysnomia/dysnomia": "github:Snazzah/dysnomia#96155c75bb938ce84a209456d656aaa490287534",
+    "@projectdysnomia/dysnomia": "github:projectdysnomia/dysnomia#f8b2264da3fb1bb9abbf0fff072b29ec972963da",
     "common-tags": "catalog:",
     "slash-create": "^7.2.0"
   },
