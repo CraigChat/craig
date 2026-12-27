@@ -315,13 +315,13 @@ export default class AutoRecord extends GeneralCommand<typeof options> {
         };
       }
       case 'prune': {
-        const channelIds = guild.channels.map((c) => c.id);
-        let query = this.db.deleteFrom('AutoRecord').where('guildId', '=', ctx.guildID).where('clientId', '=', this.client.bot.user.id);
-        if (channelIds.length > 0) query = query.where('channelId', 'not in', channelIds);
-        const result = await query.executeTakeFirst();
+        const count = await this.autoRecord.prune(
+          ctx.guildID,
+          guild.channels.map((c) => c.id)
+        );
 
         return {
-          content: t('autorecord.pruned', { count: Number(result.numDeletedRows) }),
+          content: t('autorecord.pruned', { count }),
           ephemeral: true
         };
       }
