@@ -35,14 +35,13 @@ interface RawPartwiseOptions extends CommonProcessOptions {
 }
 
 export function rawPartwise({ recFileBase, track, cancelSignal }: RawPartwiseOptions) {
-  const pOpts = procOpts();
-
-  const commands = [
-    ['cat', ...['header1', 'header2', 'data', 'header1', 'header2', 'data'].map((ext) => `${recFileBase}.${ext}`)].join(' '),
-    `${pOpts} ./cook/oggcorrect ${track}`
-  ];
-
-  const childProcess = runCommand(commands.join(' | '), { cancelSignal, buffer: false, shell: true, timeout: DEF_TIMEOUT, cwd: ROOT_DIR });
+  const childProcess = runCommand(`${procOpts()} ./cook/oggcorrect ${recFileBase} ${track}`, {
+    cancelSignal,
+    buffer: false,
+    shell: true,
+    timeout: DEF_TIMEOUT,
+    cwd: ROOT_DIR
+  });
 
   childProcess.stderr.resume();
   childProcess.stderr.on('error', () => {});
