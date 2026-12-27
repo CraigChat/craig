@@ -372,7 +372,7 @@ export class MixedProcessor {
 
         this.packetsDecoded++;
         const decoder = await this.getDecoder(serial, type);
-        const decoded = await ('decodeFrame' in decoder ? decoder.decodeFrame(output.payload) : decoder.decode(output.payload)).catch((e) => {
+        const decoded = await ('decodeFrame' in decoder ? decoder.decodeFrame(output.payload) : decoder.decodeFrames([output.payload])).catch((e) => {
           console.warn('[Minizel] Skipping undecodable packet', e);
           return null;
         });

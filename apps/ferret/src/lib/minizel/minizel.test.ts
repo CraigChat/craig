@@ -47,6 +47,26 @@ function flacHeader(sampleRate = 48_000) {
   return out;
 }
 
+function crc(data: number[], bits: 8 | 16, polynomial: number) {
+  let value = 0;
+  for (const byte of data) {
+    value ^= byte << (bits - 8);
+    for (let i = 0; i < 8; i++) value = value & (1 << (bits - 1)) ? (value << 1) ^ polynomial : value << 1;
+    value &= (1 << bits) - 1;
+  }
+  return value;
+}
+
+/** A 20 ms FLAC frame where every sample is the same, negated in the right channel */
+function flacFrame(index: number, sample: number, sampleRate: number) {
+  const lastSample = sampleRate / 50 - 1;
+  const frame = [0xff, 0xf8, sampleRate === 44_100 ? 0x79 : 0x7a, 0x18, index, lastSample >> 8, lastSample & 0xff];
+  frame.push(crc(frame, 8, 0x07));
+  for (const value of [sample, -sample]) frame.push(0, (value >> 8) & 0xff, value & 0xff);
+  const checksum = crc(frame, 16, 0x8005);
+  return new Uint8Array([...frame, checksum >> 8, checksum & 0xff]);
+}
+
 type TestPage = { serial: number; granulePosition: bigint; payload: Uint8Array };
 
 function buildPages(pages: TestPage[], firstSequence = 0) {
@@ -792,3 +812,38 @@ test('MinizelProcessor leaves a gap of silence for packets that cannot be decode
   const bytes = expected.length * 4;
   assert.equal(Buffer.compare(wav.subarray(wav.length - bytes), new Uint8Array(new Float32Array(expected).buffer)), 0);
 });
+
+for (const sampleRate of [48_000, 44_100]) {
+  test(`processors keep every ${sampleRate} Hz FLAC frame in place`, async () => {
+    // Every frame has its own volume, with a second of silence halfway
+    const samples = Array.from({ length: 80 }, (_, i) => (i < 15 ? i + 1 : i < 65 ? 0 : i - 49) * 512);
+    const pages: TestPage[] = [flacHeader(sampleRate), new Uint8Array([...FLAC_TAGS_MAGIC, ...text.encode('ennuicastr')])].map((payload) => ({
+      serial: 1,
+      granulePosition: 0n,
+      payload
+    }));
+    for (const [i, sample] of samples.entries()) {
+      if (sample) pages.push({ serial: 1, granulePosition: BigInt(i + 1) * 960n, payload: flacFrame(pages.length - 2, sample, sampleRate) });
+    }
+
+    const { files } = await exportTracks(new Uint8Array(Buffer.concat(buildPages(pages))), 'wav');
+    const wav = Buffer.from(files.get('1')!);
+    const track = new Float32Array(new Uint8Array(wav.subarray(wav.indexOf('data') + 8)).buffer);
+    const outputs = [
+      { name: 'left', audio: track.filter((_, i) => i % 2 === 0), length: sampleRate / 50, sign: 1 },
+      { name: 'right', audio: track.filter((_, i) => i % 2 === 1), length: sampleRate / 50, sign: -1 },
+      // Mixes are always 48 kHz
+      { name: 'mix', audio: await mixTracks(pages), length: 960, sign: 1 }
+    ];
+    for (const { name, audio, length, sign } of outputs) {
+      assert.equal(audio.length, samples.length * length, name);
+      for (const [i, sample] of samples.entries()) {
+        const frame = audio.subarray(i * length, (i + 1) * length);
+        assert.ok(
+          frame.every((value) => Math.abs(value - (sign * sample) / 32_768) < 1e-4),
+          `${name}: frame ${i} is ${frame[0]! * 32_768} instead of ${sign * sample}`
+        );
+      }
+    }
+  });
+}

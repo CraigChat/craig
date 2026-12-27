@@ -238,7 +238,8 @@ export class MinizelProcessor {
       this.flacDecoders.set(serial, decoder);
       await decoder.ready;
     }
-    return (frame) => decoder.decode(frame);
+    // decode() would hold back every frame until the next one
+    return (frame) => decoder.decodeFrames([frame]);
   }
 
   /** Queue a write, failing the whole process if it errors (i.e. when running out of space) */
