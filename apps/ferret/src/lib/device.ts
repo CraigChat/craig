@@ -2,6 +2,8 @@ import { writable } from 'svelte/store';
 
 import { browser } from '$app/environment';
 
+import { canUseTempStorage } from './minizel/storage';
+
 interface DeviceInfo {
   userAgent: string;
   platform: {
@@ -21,6 +23,7 @@ interface DeviceInfo {
   capabilities: {
     showSaveFilePicker: boolean;
     showDirectoryPicker: boolean;
+    tempStorage: boolean;
     minizel: boolean;
   };
 }
@@ -44,6 +47,7 @@ const defaultDevice: DeviceInfo = {
   capabilities: {
     showSaveFilePicker: false,
     showDirectoryPicker: false,
+    tempStorage: false,
     minizel: false
   }
 };
@@ -76,13 +80,14 @@ export function processUserAgent(userAgent: string) {
     capabilities: {
       showSaveFilePicker: !firefox,
       showDirectoryPicker: !firefox,
-      minizel: !firefox
+      tempStorage: true,
+      minizel: true
     }
   });
 }
 
 /** Refresh device capabilities - call once after mount to ensure reactivity */
-export function refreshDeviceCapabilities() {
+export async function refreshDeviceCapabilities() {
   if (!browser) return;
 
   device.update((d) => {
@@ -99,10 +104,21 @@ export function refreshDeviceCapabilities() {
       capabilities: {
         showSaveFilePicker: hasShowSaveFilePicker,
         showDirectoryPicker: hasShowDirectoryPicker,
-        minizel: hasShowSaveFilePicker
+        tempStorage: d.capabilities.tempStorage,
+        minizel: hasShowSaveFilePicker || hasShowDirectoryPicker || d.capabilities.tempStorage
       }
     };
   });
+
+  const tempStorage = await canUseTempStorage();
+  device.update((d) => ({
+    ...d,
+    capabilities: {
+      ...d.capabilities,
+      tempStorage,
+      minizel: d.capabilities.showSaveFilePicker || d.capabilities.showDirectoryPicker || tempStorage
+    }
+  }));
 }
 
 if (browser) {

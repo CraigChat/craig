@@ -28,8 +28,11 @@ export const LOW_WATERMARK = 15 * 1024 * 1024; // 15 MB
 /** Chunk size for file writes */
 export const CHUNK_SIZE = 256 * 1024; // 256 KB
 
-/** Max samples in-flight per track to prevent memory buildup */
-export const MAX_PENDING_SAMPLES = 50;
+/** Largest chunk to parse at once, browsers can return everything that was buffered while reading was paused */
+export const MAX_PARSE_CHUNK_SIZE = 1024 * 1024; // 1 MB
+
+/** Max packets to decode and encode at once per track, a second of audio */
+export const MAX_BATCH_PACKETS = 50;
 
 /** Max seconds to buffer for mixing */
 export const MIX_BUFFER_SECONDS = 3;
@@ -67,6 +70,11 @@ export function concatUint8Arrays(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a, 0);
   out.set(b, a.length);
   return out;
+}
+
+/** Split data into chunks that own their buffer, so that they can be transferred */
+export function* splitChunk(data: Uint8Array, maxSize = MAX_PARSE_CHUNK_SIZE): Generator<Uint8Array<ArrayBuffer>> {
+  for (let i = 0; i < data.length; i += maxSize) yield new Uint8Array(data.subarray(i, i + maxSize));
 }
 
 /** Format bytes as human readable string */
