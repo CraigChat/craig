@@ -15,6 +15,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,14 +72,56 @@ const unsigned char zeroPacketFLAC48k[] = { 0xFF, 0xF8, 0x7A, 0x0C, 0x00, 0x03,
 const unsigned char zeroPacketFLAC44k[] = { 0xFF, 0xF8, 0x79, 0x0C, 0x00, 0x03,
     0x71, 0x56, 0x00, 0x00, 0x00, 0x00, 0x63, 0xC5 };
 
-ssize_t readAll(int fd, void *vbuf, size_t count)
+// Buffered input
+static unsigned char inBuf[1 << 17];
+static size_t inPos = 0, inLen = 0;
+
+// The recording is read twice, first to plan and then to write
+static const char *inBase;
+static const char *const inExts[] = { "header1", "header2", "data" };
+static int inFd = -1, inIndex = 0;
+
+// Fill the empty input buffer, moving through the files as if they were one
+static ssize_t refill(void)
+{
+    char path[4096];
+    ssize_t ret;
+
+    for (; inIndex < 6; inIndex++) {
+        if (inFd < 0) {
+            snprintf(path, sizeof(path), "%s.%s", inBase, inExts[inIndex % 3]);
+            inFd = open(path, O_RDONLY);
+            if (inFd < 0) {
+                perror(path);
+                continue;
+            }
+        }
+        ret = read(inFd, inBuf, sizeof(inBuf));
+        if (ret > 0) return ret;
+        if (ret < 0) perror("read");
+        close(inFd);
+        inFd = -1;
+    }
+
+    return 0;
+}
+
+ssize_t readAll(void *vbuf, size_t count)
 {
     unsigned char *buf = (unsigned char *) vbuf;
-    ssize_t rd = 0, ret;
+    size_t rd = 0, avail;
     while (rd < count) {
-        ret = read(fd, buf + rd, count - rd);
-        if (ret <= 0) return ret;
-        rd += ret;
+        if (inPos == inLen) {
+            ssize_t ret = refill();
+            if (ret <= 0) return ret;
+            inPos = 0;
+            inLen = ret;
+        }
+        avail = inLen - inPos;
+        if (avail > count - rd) avail = count - rd;
+        memcpy(buf + rd, inBuf + inPos, avail);
+        inPos += avail;
+        rd += avail;
     }
     return rd;
 }
@@ -93,21 +136,21 @@ int readOgg(struct OggPreHeader *preHeader,
     unsigned char segmentCount, segmentVal;
 
     // Check the pre-header
-    if (readAll(0, preHeader, sizeof(*preHeader)) != sizeof(*preHeader))
+    if (readAll(preHeader, sizeof(*preHeader)) != sizeof(*preHeader))
         return 0;
     if (memcmp(preHeader->capturePattern, "OggS", 4))
         return 0;
 
     // It's an ogg header, get the header data
-    if (readAll(0, oggHeader, sizeof(*oggHeader)) != sizeof(*oggHeader))
+    if (readAll(oggHeader, sizeof(*oggHeader)) != sizeof(*oggHeader))
         return 0;
 
     // Get the data size
     *packetSize = 0;
-    if (readAll(0, &segmentCount, 1) != 1)
+    if (readAll(&segmentCount, 1) != 1)
         return 0;
     for (; segmentCount; segmentCount--) {
-        if (readAll(0, &segmentVal, 1) != 1)
+        if (readAll(&segmentVal, 1) != 1)
             return 0;
         *packetSize += (uint32_t) segmentVal;
     }
@@ -119,7 +162,7 @@ int readOgg(struct OggPreHeader *preHeader,
             return 0;
         *bufSz = *packetSize;
     }
-    if (readAll(0, *buf, *packetSize) != *packetSize)
+    if (readAll(*buf, *packetSize) != *packetSize)
         return 0;
 
     return 1;
@@ -150,6 +193,24 @@ ssize_t writeAll(int fd, const void *vbuf, size_t count)
     return wt;
 }
 
+// Buffered output. The server only sends full 64k frames, so holding it back
+// until the buffer fills (or we're done) costs nothing
+static unsigned char outBuf[1 << 16];
+static size_t outLen = 0;
+
+void flushOutput(void)
+{
+    if (writeAll(1, outBuf, outLen) != outLen) exit(1);
+    outLen = 0;
+}
+
+void bufferOutput(const void *data, size_t size)
+{
+    if (outLen + size > sizeof(outBuf)) flushOutput();
+    memcpy(outBuf + outLen, data, size);
+    outLen += size;
+}
+
 void writeOgg(struct OggHeader *header, const unsigned char *data, uint32_t size)
 {
     static unsigned char seqBuf[256];
@@ -175,15 +236,14 @@ void writeOgg(struct OggHeader *header, const unsigned char *data, uint32_t size
     header->crc = crc;
 
     // Write the header
-    if (writeAll(1, "OggS\0", 5) != 5 ||
-        writeAll(1, header, sizeof(*header)) != sizeof(*header))
-        exit(1);
+    bufferOutput("OggS\0", 5);
+    bufferOutput(header, sizeof(*header));
 
     // Write the sequence info
-    if (writeAll(1, seqBuf, seqCt) != seqCt) exit(1);
+    bufferOutput(seqBuf, seqCt);
 
     // Then write the data
-    if (writeAll(1, data, size) != size) exit(1);
+    bufferOutput(data, size);
 }
 
 struct PacketList *pushPacket(struct PacketList *tail)
@@ -247,11 +307,12 @@ int main(int argc, char **argv)
     // Sample rate if we're doing FLAC
     uint32_t flacRate = 0;
 
-    if (argc != 2) {
-        fprintf(stderr, "Use: oggcorrect <track no>\n");
+    if (argc != 3) {
+        fprintf(stderr, "Use: oggcorrect <recording file base> <track no>\n");
         exit(1);
     }
-    keepStreamNo = atoi(argv[1]);
+    inBase = argv[1];
+    keepStreamNo = atoi(argv[2]);
 
     // First look for the header info
     while (readOgg(&preHeader, &oggHeader, &buf, &bufSz, &packetSize)) {
@@ -536,6 +597,12 @@ int main(int argc, char **argv)
         if (oggHeader.streamNo != keepStreamNo || packetSize <= 1)
             continue;
 
+        // This wasn't here when we planned, so there's nothing to correct it with
+        if (!cur) {
+            flushOutput();
+            exit(1);
+        }
+
         // Add any gaps
         if (cur->preSkip) {
             struct OggHeader gapHeader = {0};
@@ -587,6 +654,8 @@ int main(int argc, char **argv)
                 writeOgg(&oggHeader, zeroPacketFLAC48k, sizeof(zeroPacketFLAC48k));
         }
     }
+
+    flushOutput();
 
     return 0;
 }

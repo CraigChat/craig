@@ -104,7 +104,7 @@ export const GET: RequestHandler = async ({ url, params, request }) => {
     }
   }
 
-  const nodeStream = Readable.from(generateChunks(), { highWaterMark: 256 * 1024 });
+  const nodeStream = Readable.from(generateChunks(), { highWaterMark: 2 });
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 
   request.signal.addEventListener('abort', () => {

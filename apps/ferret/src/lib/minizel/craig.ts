@@ -135,15 +135,6 @@ export function normalizeAudioToStereo(channelData: Float32Array[]): Float32Arra
   return [channelData[0]!, channelData[1]!];
 }
 
-export function makePlanarF32(channelData: Float32Array[]): Float32Array {
-  const frameCount = channelData[0]?.length ?? 0;
-  const planar = new Float32Array(channelData.length * frameCount);
-  for (let ch = 0; ch < channelData.length; ch++) {
-    planar.set(channelData[ch]!, ch * frameCount);
-  }
-  return planar;
-}
-
 export class CraigOggState {
   private streams = new Map<number, StreamInfo>();
   private granuleOffset: bigint | null = null;
@@ -207,7 +198,15 @@ export class CraigOggState {
 
     const inputGranulePosition = page.granulePosition - this.granuleOffset - this.pauseOffset;
     const normalizedGranulePosition = inputGranulePosition < 0n ? 0n : inputGranulePosition;
-    const framesInPacket = stream.type === 'opus' ? getFramesInPacket(payload) : 1;
+    let framesInPacket = 1;
+    if (stream.type === 'opus') {
+      try {
+        framesInPacket = getFramesInPacket(payload);
+      } catch (e) {
+        console.warn(`[Minizel] Skipping malformed packet in track ${page.serial}`, e);
+        return undefined;
+      }
+    }
     const frameSize = stream.type === 'opus' ? getFrameSize(payload) : FLAC_PACKET_TIME;
 
     return {
@@ -279,6 +278,12 @@ export class CraigTrackCorrector {
     return this.drainPackets((candidate) => candidate.granulePosition <= boundary);
   }
 
+  /** Get the packets that are too old to be reordered at this position, for when the track itself has no newer packets */
+  release(position: bigint): CorrectedCraigPacket[] {
+    if (this.pending.length === 0) return [];
+    return this.drainPackets((candidate) => candidate.granulePosition <= position - CORRECTION_HORIZON);
+  }
+
   finish(): CorrectedCraigPacket[] {
     if (this.finished) return [];
     this.finished = true;
@@ -290,7 +295,8 @@ export class CraigTrackCorrector {
     this.pending.sort((a, b) => (a.granulePosition < b.granulePosition ? -1 : a.granulePosition > b.granulePosition ? 1 : 0));
     const outputs: CorrectedCraigPacket[] = [];
     while (this.pending.length > 0 && ready(this.pending[0]!)) {
-      outputs.push(...this.emitPacket(this.pending.shift()!));
+      // Not spread, a long gap has more silence packets than a call can have arguments
+      for (const output of this.emitPacket(this.pending.shift()!)) outputs.push(output);
     }
     return outputs;
   }
