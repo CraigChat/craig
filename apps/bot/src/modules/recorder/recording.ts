@@ -991,7 +991,9 @@ export default class Recording {
     let color: number | undefined = undefined;
     let title = this.t('common.loading');
     switch (this.state) {
-      case RecordingState.IDLE: {
+      case RecordingState.IDLE:
+      case RecordingState.CONNECTING: {
+        title = this.t('recording.panel.connecting');
         color = 0x3498db;
         break;
       }
@@ -999,11 +1001,6 @@ export default class Recording {
         title = `🔴 ${this.t('recording.panel.recording')}`;
         if (this.warningState === null) color = 0x2ecc71;
         else color = 0xf1c40f;
-        break;
-      }
-      case RecordingState.CONNECTING: {
-        title = this.t('recording.panel.connecting');
-        color = 0xf39c12;
         break;
       }
       case RecordingState.RECONNECTING: {
