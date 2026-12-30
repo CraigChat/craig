@@ -9,8 +9,10 @@ import { DROPBOX_CLIENT_ID, DROPBOX_CLIENT_SECRET, DROPBOX_FOLDER_NAME } from '.
 import logger from '../../util/logger.js';
 import { Job } from '../job.js';
 
-const CHUNKS_PER_DRIVE_UPLOAD = 20;
 const DROPBOX_UPLOAD_FILE_SIZE_LIMIT = 150 * 1024 * 1024;
+// Every chunk is one round trip, sent in order. Dropbox accepts up to 150 MiB and suggests multiples of 4 MiB.
+// A few chunks per running upload are held in memory, so keep this modest.
+const DROPBOX_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
 
 export async function dropboxPreflight(userId: string) {
   if (!DROPBOX_CLIENT_ID || !DROPBOX_CLIENT_SECRET || !DROPBOX_FOLDER_NAME) return false;
@@ -50,6 +52,28 @@ export async function dropboxPreflight(userId: string) {
   return true;
 }
 
+async function uploadInChunks(dbx: Dropbox, filePath: string, fileSize: number, commit: files.CommitInfo, signal: AbortSignal) {
+  let sessionId = '';
+  let offset = 0;
+
+  // Leaving the loop early (return or throw) also closes the file
+  for await (const chunk of createReadStream(filePath, { highWaterMark: DROPBOX_UPLOAD_CHUNK_SIZE }) as AsyncIterable<Buffer>) {
+    const cursor = { session_id: sessionId, offset };
+    offset += chunk.length;
+
+    if (!sessionId) {
+      const response = await dbx.filesUploadSessionStart({ close: false, contents: chunk }, { signal });
+      sessionId = response.result.session_id;
+    } else if (offset < fileSize) {
+      await dbx.filesUploadSessionAppendV2({ cursor, close: false, contents: chunk }, { signal });
+    } else {
+      return await dbx.filesUploadSessionFinish({ cursor, commit, contents: chunk }, { signal });
+    }
+  }
+
+  throw new Error(`Output file ended at ${offset} of ${fileSize} bytes`);
+}
+
 export async function dropboxUpload(job: Job, info: RecordingInfo, fileName: string) {
   if (!DROPBOX_CLIENT_ID || !DROPBOX_CLIENT_SECRET || !DROPBOX_FOLDER_NAME) return;
 
@@ -67,78 +91,21 @@ export async function dropboxUpload(job: Job, info: RecordingInfo, fileName: str
 
   const dbx = new Dropbox({ auth });
 
+  const { signal } = job.abortController;
   const ext = job.getExtension();
   const fileSize = (await stat(job.outputFile)).size;
-  const readStream = createReadStream(job.outputFile);
-  const file: DropboxResponse<files.FileMetadata> =
-    fileSize < DROPBOX_UPLOAD_FILE_SIZE_LIMIT
-      ? await dbx.filesUpload({ path: `/${fileName}.${ext}`, autorename: true, contents: readStream })
-      : await new Promise((resolve, reject) => {
-          let sessionId = '';
-          let uploadedBytes = 0;
-          let chunksToUploadSize = 0;
-          let chunks: Buffer[] = [];
-          let processing = false;
-
-          readStream.on('error', (err) => {
-            reject(err);
-          });
-
-          async function processChunks(finished: boolean) {
-            if (processing) return;
-            processing = true;
-            readStream.pause();
-
-            const chunkBuffer = Buffer.concat(chunks, chunksToUploadSize);
-
-            try {
-              if (uploadedBytes === 0) {
-                const response = await dbx.filesUploadSessionStart({ close: false, contents: chunkBuffer });
-                sessionId = response.result.session_id;
-              } else if (finished) {
-                const file = await dbx.filesUploadSessionFinish({
-                  cursor: { session_id: sessionId, offset: uploadedBytes },
-                  commit: { path: `/${fileName}.${ext}`, autorename: true },
-                  contents: chunkBuffer
-                });
-                return resolve(file);
-              } else {
-                await dbx.filesUploadSessionAppendV2({
-                  cursor: { session_id: sessionId, offset: uploadedBytes },
-                  close: false,
-                  contents: chunkBuffer
-                });
-              }
-            } catch (e) {
-              logger.error(`Error in dropbox upload for recording ${job.recordingId} for user ${userId}`, e);
-              return reject(e);
-            }
-
-            uploadedBytes += chunksToUploadSize;
-            chunks = [];
-            chunksToUploadSize = 0;
-            processing = false;
-
-            readStream.resume();
-          }
-
-          readStream.on('data', (chunk) => {
-            chunks.push(chunk as Buffer);
-            chunksToUploadSize += chunk.length;
-
-            const finished = chunksToUploadSize + uploadedBytes === fileSize;
-
-            if (chunks.length === CHUNKS_PER_DRIVE_UPLOAD || finished) {
-              processChunks(finished);
-            }
-          });
-
-          readStream.on('end', () => {
-            if (chunks.length > 0) {
-              processChunks(true);
-            }
-          });
-        });
+  const commit: files.CommitInfo = { path: `/${fileName}.${ext}`, autorename: true };
+  let file: DropboxResponse<files.FileMetadata>;
+  if (fileSize < DROPBOX_UPLOAD_FILE_SIZE_LIMIT) {
+    file = await dbx.filesUpload({ ...commit, contents: createReadStream(job.outputFile) }, { signal });
+  } else {
+    try {
+      file = await uploadInChunks(dbx, job.outputFile, fileSize, commit, signal);
+    } catch (e) {
+      logger.error(`Error in dropbox upload for recording ${job.recordingId} for user ${userId}`, e);
+      throw e;
+    }
+  }
 
   const accessToken = auth.getAccessToken();
   const refreshToken = auth.getRefreshToken();
