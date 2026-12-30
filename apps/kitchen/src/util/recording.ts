@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 
 import { convertToTimemark } from '@craig/common';
-import { readRecordingUsers } from '@craig/common/recordingUsers';
+import { readRecordingUsers } from '@craig/common/server';
 import type { RecordingEvent, RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
 
 export async function getRecordingInfo(recFileBase: string, includeAvatars = true) {

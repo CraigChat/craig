@@ -5,14 +5,14 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.mjs",
-    "./recordingUsers": "./dist/recordingUsers.mjs"
+    "./server": "./dist/server.mjs"
   },
   "types": "./dist/index.d.mts",
   "files": [
     "dist/**"
   ],
   "scripts": {
-    "build": "tsdown src/index.ts src/recordingUsers.ts",
+    "build": "tsdown src/index.ts src/server.ts",
     "test": "tsx --test src/*.test.ts",
     "lint": "eslint ."
   },

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { convertToTimemark } from '@craig/common';
-import { readRecordingUsers } from '@craig/common/recordingUsers';
+import { readRecordingUsers } from '@craig/common/server';
 import { db, getGuildBlessing, getRewardTier } from '@craig/db';
 import type { Kitchen, Recording } from '@craig/types';
 import type { RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
