@@ -27,7 +27,7 @@ async function cloudUpload(job: Job) {
   job.setState({ type: 'uploading' });
   let driveService = '<unknown>';
   try {
-    const recordingInfo = await getRecordingInfo(job.recFileBase).catch(() => null);
+    const recordingInfo = await getRecordingInfo(job.recFileBase, false).catch(() => null);
     if (!recordingInfo) return;
     const { info } = recordingInfo;
     const startDate = new Date(info.startTime);
