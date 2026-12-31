@@ -30,7 +30,7 @@
     "@henrygd/semaphore": "catalog:",
     "@projectdysnomia/dysnomia": "github:Snazzah/dysnomia#96155c75bb938ce84a209456d656aaa490287534",
     "@sentry/node": "^11.28.0",
-    "@snazzah/davey": "^0.2.1",
+    "@snazzah/davey": "^0.2.3",
     "@snazzah/emoji-sync": "^0.1.2",
     "common-tags": "catalog:",
     "cron": "catalog:",
