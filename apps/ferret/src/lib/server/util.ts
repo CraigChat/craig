@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { convertToTimemark } from '@craig/common';
+import { readRecordingUsers } from '@craig/common/server';
 import { db, getGuildBlessing, getRewardTier } from '@craig/db';
 import type { Kitchen, Recording } from '@craig/types';
 import type { RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
@@ -72,20 +73,14 @@ export async function recordingExists(recordingId: string) {
   return { available: infoExists && usersExists, dataExists: !!dataStats, dataStats };
 }
 
-export async function getRecordingInfo(recordingId: string) {
+export async function getRecordingInfo(recordingId: string, { withAvatars = false } = {}) {
   const recFileBase = join(REC_DIRECTORY, `${recordingId}.ogg`);
   const [info, users] = await Promise.all([
     (async () => {
       const data = await fs.readFile(`${recFileBase}.info`, { encoding: 'utf8' });
       return JSON.parse(data) as Recording.RecordingInfo;
     })(),
-    (async () => {
-      const data = await fs.readFile(`${recFileBase}.users`, { encoding: 'utf8' });
-      const userRecord = JSON.parse(`{${data}}`) as Record<number, Recording.RecordingUser>;
-      return Object.entries(userRecord)
-        .map(([i, user]) => ({ ...user, track: parseInt(i) }))
-        .filter((u) => u.track !== 0);
-    })()
+    readRecordingUsers(`${recFileBase}.users`, { withAvatars })
   ]);
 
   const extraFeatures = await getExtraFeatures(info.requesterId, info.guildExtra.id);

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { convertToTimemark } from '@craig/common';
+import { readRecordingUsers } from '@craig/common/server';
 import type { RecordingInfo, RecordingNote, RecordingUser } from '@craig/types/recording';
 
 import { REC_DIRECTORY } from './config.js';
@@ -34,13 +35,7 @@ export async function getRecordingInfo(recordingId: string) {
       const data = await fs.readFile(`${recFileBase}.info`, { encoding: 'utf8' });
       return JSON.parse(data) as RecordingInfo;
     })(),
-    (async () => {
-      const data = await fs.readFile(`${recFileBase}.users`, { encoding: 'utf8' });
-      const userRecord = JSON.parse(`{${data}}`) as Record<number, RecordingUser>;
-      return Object.entries(userRecord)
-        .map(([i, user]) => ({ ...user, track: parseInt(i) }))
-        .filter((u) => u.track !== 0);
-    })()
+    readRecordingUsers(`${recFileBase}.users`)
   ]);
 
   return { info, users };

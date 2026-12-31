@@ -29,7 +29,7 @@ export const GET: RequestHandler = async ({ url, params }) => {
     return errorResponse(APIErrorCode.RECORDING_NOT_FOUND, { status: 404 });
   }
 
-  const recording = await getRecordingInfo(id);
+  const recording = await getRecordingInfo(id, { withAvatars });
   if (!safeKeyCompare(recording.info.key, key)) return errorResponse(APIErrorCode.INVALID_KEY, { status: 401 });
   if (recording.users.length !== 0 && !recExists.dataExists) {
     const deletedAt = await getRecordingDeletedAt(id);
@@ -44,7 +44,7 @@ export const GET: RequestHandler = async ({ url, params }) => {
 
   return json({
     recording: recording.cleanInfo,
-    users: withAvatars ? recording.users : recording.users.map(({ avatar: _, ...user }) => user),
+    users: recording.users,
     ...(duration !== null ? { duration } : {}),
     live,
     flags: (usedSoundboard ? ['SOUNDBOARD_USED'] : []) satisfies RecordingFlag[]

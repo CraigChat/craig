@@ -855,9 +855,15 @@ importers:
 
   packages/common:
     devDependencies:
+      '@craig/types':
+        specifier: workspace:*
+        version: link:../types
       tsdown:
         specifier: 'catalog:'
         version: 0.23.10(tsx@4.23.16)(typescript@6.0.3)(unrun@0.2.39(synckit@0.11.12))
+      tsx:
+        specifier: 'catalog:'
+        version: 4.23.16
 
   packages/db:
     dependencies:
