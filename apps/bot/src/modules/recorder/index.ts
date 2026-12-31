@@ -20,6 +20,17 @@ const VOICE_OBSERVATORY_URL = 'https://vo-api.snaz.in';
 const VOICE_OBSERVATORY_TIMEOUT = 1500;
 const SYSTEM_NOTIFICATION_TIMEOUT = 5000;
 
+/**
+ * Get the region ID from a voice server hostname.
+ * - `rotterdam1234.discord.media` -> `rotterdam`
+ * - `c-ams06-0a1b2c3d.discord.media` -> `c-ams`
+ * - `snam.discord.media` (the channel ID is in the URL path) -> `snam`
+ */
+function parseVoiceRegion(hostname: string) {
+  const name = hostname.replace(/\.discord\.media$/, '');
+  return name.startsWith('c-') ? name.replace(/\d+?-[\da-f]+$/, '') : name.replace(/\d+$/, '');
+}
+
 interface VoiceTraceOptions {
   connection: VoiceConnection | null;
   voiceVersion?: string;
@@ -181,9 +192,7 @@ export default class RecorderModule extends BotModule {
   }
 
   async pushVoiceVersions(voiceEndpoint: string, voiceVersion: string, rtcWorkerVersion: string) {
-    const regionId = voiceEndpoint.startsWith('c-')
-      ? voiceEndpoint.replace(/\d+?-[\da-f]+\.discord\.media$/, '')
-      : voiceEndpoint.replace(/\d+\.discord\.media$/, '');
+    const regionId = parseVoiceRegion(voiceEndpoint);
 
     this.metrics.onVoiceServerConnect(regionId);
 
