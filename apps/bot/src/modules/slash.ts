@@ -1,5 +1,4 @@
 import { db, getGuildAccessRoles } from '@craig/db';
-import type { DAVESession } from '@snazzah/davey';
 import { EmojiManager } from '@snazzah/emoji-sync';
 import {
   AnyComponent,
@@ -263,7 +262,7 @@ export default class SlashModule extends BotModule {
         });
       else {
         try {
-          const verificationCode = await (recording.connection?.daveSession as DAVESession)?.getVerificationCode(ctx.user.id);
+          const verificationCode = await recording.connection!.getVerificationCode(ctx.user.id);
           await ctx.send({
             content: `### ${t('e2ee.verification_code')}\n${t('e2ee.code_since_time', {
               time: `<t:${Math.floor(Date.now() / 1000)}:R>`
